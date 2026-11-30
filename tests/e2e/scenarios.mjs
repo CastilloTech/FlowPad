@@ -1048,12 +1048,12 @@ export default [
   },
 
   {
-    name: 'feel: a coach mark, the header chip explains itself, the typing bar, a new song opens on its bars, themes and step size',
+    name: 'feel: no popup on opening a song, the header chip explains itself, the typing bar, a new song opens on its bars, themes and step size',
     async run() {
       const { sleep, bars, menu, type } = E2E;
       const out = {};
       document.querySelector('.row').click(); await sleep(1400);
-      out.coach = document.querySelector('.coach')?.textContent;
+      out.noCoach = !document.querySelector('.coach'); // nothing pops up when a song opens
       // pocket check on: bars with stresses off the pocket get one chip, and it explains itself
       document.querySelector('[data-a="pocket"]').click(); await sleep(300);
       const bx = document.querySelector('.bh .bx');
@@ -1087,7 +1087,7 @@ export default [
       return out;
     },
     check(r, assert) {
-      assert.match(r.coach || '', /Tap a step/);
+      assert.ok(r.noCoach);
       assert.ok(r.chip && /^\d+\/\d+$/.test(r.chip.text) && r.chip.warn, JSON.stringify(r.chip));
       assert.equal(r.info.length, 1);
       assert.match(r.info[0], /of \d+ in the pocket/);

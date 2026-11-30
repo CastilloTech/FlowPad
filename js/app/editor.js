@@ -1183,7 +1183,7 @@ function Editor(id) {
   // ---------------- coach marks: the next thing worth knowing, once ----------------
   function coachNext(r) {
     const c = S.settings.coached || {};
-    if (!c.step || ed.gone) return;
+    if (ed.gone) return;
     const written = rows.filter((x) => x.type === 'bar' && x.cells.some((y) => y.trim())).length;
     setTimeout(() => {
       const b = blkEl(r);
@@ -1653,8 +1653,6 @@ function Editor(id) {
     renderPanel();
     updateStrip(true);
     updateTransportUI();
-    // first time in the editor: where to start
-    setTimeout(() => { if (!ed.gone) coach('step', box.querySelector('.cell.act') || box.querySelector('.cell'), '<b>Tap a step</b> and type. <b>Space</b> moves on, and long words split into syllables by themselves.'); }, 700);
   };
   // a long song: the screen comes up at once with placeholder bars, and fills in on the next frame
   if (rows.length > 60) {

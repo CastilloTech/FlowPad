@@ -1,5 +1,5 @@
 /* FlowPad service worker — offline app shell. Bump VERSION when files change. */
-const VERSION = 'flowpad-v27';
+const VERSION = 'flowpad-v28';
 const SHELL = [
   './', 'index.html', 'privacy.html', 'css/styles.css', 'js/db.js', 'js/syllables.js', 'js/words.js', 'js/sheet.js', 'js/structure.js', 'js/cadence.js', 'js/mix.js', 'js/mix-worker.js', 'js/audio.js', 'js/voice.js',
   'js/app/core.js', 'js/app/library.js', 'js/app/versions.js', 'js/app/editor.js', 'js/app/editor-audio.js', 'js/app/metronome.js', 'js/app/boot.js',
@@ -18,13 +18,14 @@ self.addEventListener('activate', (e) => {
   );
 });
 
-// Same-origin: network first (so edits show up), falling back to cache offline.
+// Same-origin: network first (so edits show up), falling back to cache offline. `no-cache` checks
+// with the server every time, so an update shows on the next open, not after the browser's cache expires.
 // Cross-origin (the Datamuse dictionary) goes straight to the network.
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
   e.respondWith(
-    fetch(e.request)
+    fetch(e.request.url, { cache: 'no-cache', credentials: 'same-origin' }) // by URL: a page load can't be re-made with options
       .then((res) => {
         const copy = res.clone();
         caches.open(VERSION).then((c) => c.put(e.request, copy));
