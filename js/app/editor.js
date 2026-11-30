@@ -98,8 +98,6 @@ function Editor(id) {
       <input id="cin" class="cin" hidden autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="next" aria-label="Lyric for this step">
       <span class="cmeasure" id="cmeasure" aria-hidden="true"></span>
     </div>
-    <div class="ws-empty" id="wsempty" hidden>${icon('pen')}<div><b>Write your first bar</b><span>Tap a step and type: <b>Space</b> moves on, and long words split into syllables by themselves. Or pick a cadence first and write into its slots.</span>
-      <div class="empty-act"><button class="btn primary" data-a="ws-write">Start writing</button><button class="btn" data-a="ws-cadence">Pick a cadence</button></div></div></div>
     <div class="sheet-add"><button class="btn" data-a="add-bar">${icon('plus', 'sm')}Bar</button><button class="btn" data-a="add-sec">${icon('plus', 'sm')}Section</button></div>
     <details class="tips" id="tips"${S.settings.tipsClosed === false ? ' open' : ''}><summary>Legend</summary>
       <div class="legend"><span><b>CAPS</b> = stressed</span><span>Grey = unstressed</span><span>Underline = rhyme family</span><span><i class="lg mcl"></i>Shade = rhyme chain <button class="link" data-a="chains" id="chainsb">${S.settings.chains === false ? 'off' : 'on'}</button></span><span><i class="lg pkl"></i>Pocket check <button class="link" data-a="pocket" id="pocketb">${S.settings.pocket ? 'on' : 'off'}</button></span><span><i class="lg k"></i>kick <i class="lg s"></i>snare <i class="lg h"></i>hat</span></div>
@@ -420,7 +418,6 @@ function Editor(id) {
     els.forEach((el, i) => { if (box.children[i] !== el) box.insertBefore(el, box.children[i] || null); });
     applyState();
     $('#stat').textContent = n ? `${plural(n, 'bar')} · avg ${Math.round(total / n)} syl` : 'Add a bar to start';
-    $('#wsempty').hidden = total > 0;
     placeInput();
   }
   /** The sheet got wider or narrower, or the steps bigger: every bar's steps are fitted again. */
@@ -1182,8 +1179,6 @@ function Editor(id) {
       },
     });
   };
-  VA['ws-write'] = () => { const r = rows.findIndex((x) => x.type === 'bar'); if (r >= 0) activate(r, 0); };
-  VA['ws-cadence'] = () => { const r = rows.findIndex((x) => x.type === 'bar'); if (r >= 0) rhythmSheet(r); };
 
   // ---------------- coach marks: the next thing worth knowing, once ----------------
   function coachNext(r) {

@@ -858,12 +858,6 @@ a.menu-i { color: var(--text); text-decoration: none; }
 /* ---------- empty states, loading ---------- */
 .empty-act { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 18px; }
 .empty-act .btn { height: 42px; font-size: 14px; }
-.ws-empty { display: flex; align-items: flex-start; gap: 14px; margin: 2px 0 10px; padding: 16px; border-radius: 16px; background: var(--accent-soft); }
-.ws-empty > .i { width: 26px; height: 26px; margin-top: 2px; color: var(--accent); }
-.ws-empty b { display: block; font-size: 16px; margin-bottom: 2px; }
-.ws-empty span { font-size: 14px; color: var(--muted); }
-.ws-empty span b { display: inline; font-size: inherit; color: var(--text); }
-.ws-empty .empty-act { justify-content: flex-start; margin-top: 12px; }
 .sk, .skel-bar {
   border-radius: 12px; background: linear-gradient(100deg, var(--surface) 20%, var(--surface-2) 45%, var(--surface) 70%);
   background-size: 300% 100%; animation: shimmer 1.3s linear infinite;

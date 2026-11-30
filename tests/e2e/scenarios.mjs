@@ -1048,7 +1048,7 @@ export default [
   },
 
   {
-    name: 'feel: a coach mark, the header chip explains itself, the typing bar, an empty song, themes and step size',
+    name: 'feel: a coach mark, the header chip explains itself, the typing bar, a new song opens on its bars, themes and step size',
     async run() {
       const { sleep, bars, menu, type } = E2E;
       const out = {};
@@ -1068,13 +1068,11 @@ export default [
       out.on = document.querySelector('#tbl .tp.on')?.textContent;
       await type('neon '); await sleep(100);
       out.line = document.querySelector('#tbl .tps').textContent;
-      // a new song says how to start, until there's a word in it
+      // a new song opens straight onto its bars, no card in the way
       location.hash = '#/'; await sleep(400);
       document.querySelector('.fab').click(); await sleep(300);
       menu(/New song/).click(); await sleep(700);
-      out.emptyCard = !document.querySelector('#wsempty').hidden;
-      await type('hello '); await sleep(100);
-      out.emptyGone = document.querySelector('#wsempty').hidden;
+      out.noCard = !document.querySelector('.ws-empty') && !!document.querySelector('.blk.bar');
       // accent, high contrast and step size from Settings
       location.hash = '#/'; await sleep(400);
       document.querySelector('[data-a="settings"]').click(); await sleep(300);
@@ -1097,8 +1095,7 @@ export default [
       assert.ok(r.docked);
       assert.ok(r.on);
       assert.match(r.line, /NEON|neon/);
-      assert.ok(r.emptyCard);
-      assert.ok(r.emptyGone);
+      assert.ok(r.noCard);
       assert.deepEqual(r.theme, { accent: 'teal', contrast: 'high', color: '#2fd4c0' });
       assert.equal(r.cellH, Math.round(38 * 1.3));
     },
