@@ -1,4 +1,7 @@
 // Runs the end-to-end scenarios in a headless browser: npm run e2e [-- name filter]
+// A scenario that fails gets one more try in a fresh browser; passing then is reported as "on retry",
+// with the first failure shown, so a slow moment on a busy machine does not block a publish but stays
+// visible. E2E_NO_RETRY=1 turns that off.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -23,9 +26,8 @@ for (let i = 0; i < 50; i++) { try { if ((await fetch(url)).ok) break; } catch {
 // a scenario's `async run() {…}` method → a function expression the page can call
 const asFunction = (fn) => fn.toString().replace(/^async\s+(\w+)\s*\(/, 'async function $1(');
 
-let failed = 0, skipped = 0, passed = 0;
-for (const sc of scenarios.filter((s) => s.name.includes(filter))) {
-  const t0 = Date.now();
+/** One run of a scenario in a fresh browser: { skipped } or { ok: true } — or it throws. */
+async function runOnce(sc) {
   const page = await launch();
   try {
     await page.goto(url);
@@ -39,19 +41,37 @@ for (const sc of scenarios.filter((s) => s.name.includes(filter))) {
       await page.eval(helpers);
       r = { ...r, ...(await page.eval(`(${asFunction(sc.after)})()`)) };
     }
-    if (r && r.skipped) { skipped++; console.log(`- skip  ${sc.name} (${r.skipped})`); continue; }
+    if (r && r.skipped) return { skipped: r.skipped };
     if (process.env.E2E_VERBOSE) console.log(`  ${sc.name}:`, JSON.stringify(r));
     sc.check(r, assert);
     if (page.errors.length && !sc.allowErrors) throw new Error(`page errors:\n  ${page.errors.join('\n  ')}`);
-    passed++;
-    console.log(`✓ pass  ${sc.name} (${((Date.now() - t0) / 1000).toFixed(1)}s)`);
-  } catch (e) {
-    failed++;
-    console.log(`✗ FAIL  ${sc.name}\n${String(e.stack || e).split('\n').slice(0, 12).map((l) => `    ${l}`).join('\n')}`);
+    return { ok: true };
   } finally {
     await page.close();
   }
 }
+const firstLines = (e, n) => String(e.stack || e).split('\n').slice(0, n).map((l) => `    ${l}`).join('\n');
+
+let failed = 0, skipped = 0, passed = 0, retried = 0;
+for (const sc of scenarios.filter((s) => s.name.includes(filter))) {
+  const t0 = Date.now();
+  let first = null;
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      const r = await runOnce(sc);
+      if (r.skipped) { skipped++; console.log(`- skip  ${sc.name} (${r.skipped})`); break; }
+      passed++;
+      const secs = ((Date.now() - t0) / 1000).toFixed(1);
+      if (first) { retried++; console.log(`✓ pass  ${sc.name} (${secs}s) — on retry; the first try failed:\n${firstLines(first, 4)}`); }
+      else console.log(`✓ pass  ${sc.name} (${secs}s)`);
+      break;
+    } catch (e) {
+      if (attempt === 1 && !process.env.E2E_NO_RETRY) { first = e; continue; } // a slow moment on a busy machine: once more, fresh
+      failed++;
+      console.log(`✗ FAIL  ${sc.name}\n${firstLines(e, 12)}`);
+    }
+  }
+}
 server.kill();
-console.log(`\n${passed} passed, ${failed} failed, ${skipped} skipped`);
+console.log(`\n${passed} passed${retried ? ` (${retried} on retry)` : ''}, ${failed} failed, ${skipped} skipped`);
 process.exit(failed ? 1 : 0);

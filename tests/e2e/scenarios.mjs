@@ -97,7 +97,8 @@ export default [
       document.querySelector('#drec').click(); await sleep(250);
       out.countLabel = document.querySelector('#rlabel').textContent;
       await sleep(6300); // the count-in bar, then bar 1
-      document.querySelector('#drec').click(); await sleep(2500);
+      document.querySelector('#drec').click();
+      await E2E.until(() => /written into/.test(document.querySelector('#toast').textContent)); await sleep(200);
       out.barsAfter = bars().length;
       out.written = steps(bars()[bars().length - 1]);
       out.toast = document.querySelector('#toast').textContent;
@@ -111,7 +112,9 @@ export default [
       out.stopped = !FP.audio.state().playing && !document.querySelector('.cell.now');
       // write its words again
       document.querySelector('.take [data-a="tmore"]').click(); await sleep(300);
-      E2E.menu(/Write its words/).click(); await sleep(2500);
+      const toastBefore = document.querySelector('#toast').textContent;
+      E2E.menu(/Write its words/).click();
+      await E2E.until(() => { const t = document.querySelector('#toast').textContent; return t !== toastBefore && /written into/.test(t); }); await sleep(200);
       out.again = steps(bars()[bars().length - 1]);
       out.barsFinal = bars().length;
       // export it with the beat: the mix must hold the drums, lined up with how they were heard
@@ -226,10 +229,10 @@ export default [
       const wav = E2E.wav((await off.startRendering()).getChannelData(0), rate);
       E2E.dock(/Beat/).click(); await sleep(300);
       const out = { dotsBefore: document.querySelectorAll('.cell .dr i').length };
-      E2E.choose(document.querySelector('#tfile'), new File([wav], 'loop.wav', { type: 'audio/wav' })); await sleep(1500);
+      E2E.choose(document.querySelector('#tfile'), new File([wav], 'loop.wav', { type: 'audio/wav' })); await E2E.until(() => document.querySelector('.beatform')); await sleep(100);
       out.guessed = document.querySelector('.beatform [name=bpm]')?.value;
       document.querySelector('.sheet [data-close]').click(); await sleep(300);
-      E2E.choose(document.querySelector('#tfile'), new File([wav], 'Night Drive 90bpm.wav', { type: 'audio/wav' })); await sleep(1500);
+      E2E.choose(document.querySelector('#tfile'), new File([wav], 'Night Drive 90bpm.wav', { type: 'audio/wav' })); await E2E.until(() => document.querySelector('.beatform')); await sleep(100);
       const form = document.querySelector('.beatform');
       out.form = { bpm: form.elements.bpm.value, bars: form.elements.bars.value };
       // line it up: two nudges of +10 ms, and a listen
@@ -301,7 +304,7 @@ export default [
       const wav = E2E.wav((await off.startRendering()).getChannelData(0), rate);
       E2E.dock(/Beat/).click(); await sleep(300);
       const out = { barsBefore: E2E.bars().length };
-      E2E.choose(document.querySelector('#tfile'), new File([wav], 'Test Beat 90bpm.wav', { type: 'audio/wav' })); await sleep(2500);
+      E2E.choose(document.querySelector('#tfile'), new File([wav], 'Test Beat 90bpm.wav', { type: 'audio/wav' })); await E2E.until(() => document.querySelector('.beatform')); await sleep(100);
       document.querySelector('.beatform').requestSubmit(); await sleep(400);
       out.toast = document.querySelector('#toast').textContent;
       out.noOffer = !document.querySelector('.sheet [data-a="go"]'); // nothing guesses the sections any more
@@ -385,7 +388,7 @@ export default [
       }
       const wav = E2E.wav((await off.startRendering()).getChannelData(0), rate);
       E2E.dock(/Beat/).click(); await sleep(300);
-      E2E.choose(document.querySelector('#tfile'), new File([wav], 'Parts 120bpm.wav', { type: 'audio/wav' })); await sleep(2000);
+      E2E.choose(document.querySelector('#tfile'), new File([wav], 'Parts 120bpm.wav', { type: 'audio/wav' })); await E2E.until(() => document.querySelector('.beatform')); await sleep(100);
       document.querySelector('.beatform').requestSubmit(); await sleep(400);
       for (let i = 0; i < 80 && !document.querySelector('#panel .tl-wave i'); i++) await sleep(100);
       // mark the middle part: drag across bars 9–16 and name it
@@ -463,7 +466,7 @@ export default [
       }
       const wav = E2E.wav((await off.startRendering()).getChannelData(0), rate);
       E2E.dock(/Beat/).click(); await sleep(300);
-      E2E.choose(document.querySelector('#tfile'), new File([wav], 'Zoom 120bpm.wav', { type: 'audio/wav' })); await sleep(2000);
+      E2E.choose(document.querySelector('#tfile'), new File([wav], 'Zoom 120bpm.wav', { type: 'audio/wav' })); await E2E.until(() => document.querySelector('.beatform')); await sleep(100);
       document.querySelector('.beatform').requestSubmit(); await sleep(400);
       for (let i = 0; i < 80 && !document.querySelector('#panel .tl-wave i'); i++) await sleep(100);
       const sc = () => document.querySelector('#tlsc'), inn = () => document.querySelector('#tlin');
@@ -520,6 +523,279 @@ export default [
       assert.deepEqual(r.heads, ['From your beat’s drums', 'Cadences']);
       assert.ok(r.beatFlows.includes('On the kicks'), r.beatFlows.join());
       assert.deepEqual(r.onKicks, [0, 8], 'the words land on the beat’s kicks');
+    },
+  },
+
+  {
+    name: 'flow mode: write over the beat without stopping — lines become bars, earlier lines locked, rhymes on a pause, no messages',
+    audio: true,
+    async run() {
+      const { sleep, bars, menu } = E2E;
+      if (!(await E2E.audioRuns())) return { skipped: 'audio clock does not run here' };
+      document.querySelector('.row').click(); await sleep(500);
+      const out = { barsBefore: bars().length };
+      document.querySelector('[data-a="flow"]').click(); await sleep(400);
+      const inp = () => document.querySelector('#fmin');
+      out.open = !!document.querySelector('.flowm') && document.activeElement === inp();
+      out.playing = FP.audio.state().playing && T.drums;
+      const enter = () => inp().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      const write = (v) => { inp().value = v; inp().dispatchEvent(new Event('input', { bubbles: true })); };
+      write('late night thoughts in the city'); enter(); await sleep(100);
+      write(''); enter(); await sleep(100); // an empty line isn't a bar
+      // pasted lines: each one a bar, the last one still being written
+      write('pen to the paper\nnever gonna taper\nthis one'); await sleep(100);
+      out.locked = [...document.querySelectorAll('.fm-l')].map((p) => p.textContent);
+      out.current = inp().value;
+      out.counter = document.querySelector('#fmbar').textContent;
+      // the beat's pulse moves
+      await sleep(1500);
+      out.pulse = document.querySelectorAll('#fmbeat i.on').length === 1;
+      // messages wait
+      toast('should not show');
+      out.toastHidden = getComputedStyle(document.querySelector('#toast')).display === 'none';
+      // a pause: rhymes for the last word fade in; tapping one adds it to the line
+      write('this one is the paper'); await sleep(3200);
+      out.rhymes = [...document.querySelectorAll('#fmrhy.show [data-w]')].length;
+      const rw = document.querySelector('#fmrhy [data-w]');
+      if (rw) { rw.click(); await sleep(100); out.added = inp().value.trim().endsWith(rw.dataset.w); }
+      // the goal: 16 bars to start, a quarter full after 4; tap to switch it
+      out.goal = { text: document.querySelector('#fmgoal').textContent, fill: document.querySelector('#fmprog i').style.width };
+      document.querySelector('#fmgoal').click(); await sleep(50);
+      out.goal2 = document.querySelector('#fmgoal').textContent;
+      document.querySelector('#fmgoal').click(); document.querySelector('#fmgoal').click(); await sleep(50);
+      out.noGoal = { text: document.querySelector('#fmgoal').textContent, hidden: document.querySelector('#fmprog').hidden };
+      document.querySelector('#fmgoal').click(); await sleep(50); // back to 16 bars
+      // Done: the line you were on counts, the beat stops, the bars are on the sheet under a label — and the harvest opens
+      document.querySelector('#fmdone').click(); await sleep(600);
+      out.closed = !document.querySelector('.flowm') && !document.body.classList.contains('flowing');
+      out.stopped = !T.drums;
+      out.harvest = { title: document.querySelector('.sheet h2')?.textContent, lines: document.querySelectorAll('.hv-l').length, msg: document.querySelector('.harvest .msg')?.textContent };
+      // pick two lines, copy them into a new section
+      document.querySelectorAll('.hv-l')[1].click(); document.querySelectorAll('.hv-l')[2].click(); await sleep(100);
+      out.pickBtn = document.querySelector('[data-a="hvhere"]').textContent;
+      document.querySelector('[data-a="hvhere"]').click(); await sleep(300);
+      document.querySelector('.sheet form').requestSubmit(); await sleep(500);
+      out.toast = document.querySelector('#toast').textContent;
+      const labels = [...document.querySelectorAll('.blk.label')].map((l) => l.textContent);
+      out.sectionLines = bars().slice(-2).map((b) => b.querySelector('.bline').textContent.replace(/·/g, '').toLowerCase());
+      // and from a section's menu: the same lines into a new song
+      [...document.querySelectorAll('.blk.label')].find((l) => l.textContent === 'Flow 1').click(); await sleep(300);
+      menu(/Harvest lines/).click(); await sleep(300);
+      document.querySelectorAll('.hv-l')[0].click(); await sleep(50);
+      document.querySelector('[data-a="hvnew"]').click(); await sleep(300);
+      document.querySelector('.sheet form').requestSubmit(); await sleep(600);
+      const nf = S.files.find((x) => x.title === 'Late Night (harvest)');
+      out.newSong = nf && { bars: nf.sheet.filter((r) => r.type === 'bar').length, text: nf.text.toLowerCase() };
+      E2E.toastAct()?.click(); await sleep(700); // Open
+      out.opened = location.hash === `#/e/${nf && nf.id}`;
+      history.back(); await sleep(700);
+      out.label = labels.slice(-2).join(' | ');
+      out.barsAfter = bars().length;
+      out.lastLines = bars().slice(-6, -2).map((b) => b.querySelector('.bline').textContent.replace(/·/g, '').toLowerCase());
+      // Freewrite from home: a new song, straight into Flow mode, its bars from the top
+      location.hash = '#/'; await sleep(400);
+      document.querySelector('.fab').click(); await sleep(300);
+      menu(/Freewrite/).click(); await sleep(900);
+      out.freeOpen = !!document.querySelector('.flowm');
+      write('first thing on my mind'); enter(); await sleep(100);
+      document.querySelector('#fmdone').click(); await sleep(400);
+      out.freeSheet = { bars: bars().length, labels: document.querySelectorAll('.blk.label').length, line: bars()[0].querySelector('.bline').textContent.replace(/·/g, '').toLowerCase() };
+      return out;
+    },
+    check(r, assert) {
+      assert.ok(r.open, 'opens with the line ready to type');
+      assert.ok(r.playing, 'the beat plays underneath');
+      assert.deepEqual(r.locked, ['late night thoughts in the city', 'pen to the paper', 'never gonna taper']);
+      assert.equal(r.current, 'this one');
+      assert.equal(r.counter, 'Bar 4');
+      assert.ok(r.pulse);
+      assert.ok(r.toastHidden, 'no messages while flowing');
+      assert.ok(r.rhymes > 0, 'rhymes on a pause');
+      assert.ok(r.added);
+      assert.deepEqual(r.goal, { text: '16 bars', fill: '18.75%' });
+      assert.equal(r.goal2, '32 bars');
+      assert.deepEqual(r.noGoal, { text: 'No goal', hidden: true });
+      assert.ok(r.closed && r.stopped);
+      assert.equal(r.harvest.title, '4 bars written');
+      assert.equal(r.harvest.lines, 4);
+      assert.match(r.harvest.msg, /with rhymes/, 'paper / taper rhyme');
+      assert.equal(r.pickBtn, '2 lines → new section');
+      assert.equal(r.toast, '2 lines copied to “Verse”Undo');
+      assert.equal(r.label, 'Flow 1 | Verse');
+      assert.deepEqual(r.sectionLines, ['pen to the paper', 'never gonna taper']);
+      assert.deepEqual(r.newSong, { bars: 1, text: 'late night thoughts in the city' });
+      assert.ok(r.opened, 'Open goes to the new song');
+      assert.equal(r.barsAfter, r.barsBefore + 6);
+      assert.deepEqual(r.lastLines.slice(0, 3), ['late night thoughts in the city', 'pen to the paper', 'never gonna taper']);
+      assert.match(r.lastLines[3], /^this one is the paper \w+$/);
+      assert.ok(r.freeOpen);
+      assert.deepEqual(r.freeSheet, { bars: 1, labels: 0, line: 'first thing on my mind' });
+    },
+  },
+
+  {
+    name: 'flow mode, say it: rap over the beat — a line per bar as you go, then the words on the steps you said them on, the take kept',
+    audio: true,
+    async run() {
+      const { sleep, bars, steps } = E2E;
+      if (!(await E2E.audioRuns())) return { skipped: 'audio clock does not run here' };
+      document.querySelector('.row').click(); await sleep(500);
+      const ctx = FP.audio.ensure(), lat = () => FP.audio.latency() + 0.02;
+      // six syllables a bar, with a breath at the end of each (as a phrase ends)
+      const A_WORDS = 'late night pen tight city', B_WORDS = 'city lights glow late night', EVEN = [0, 2, 4, 6, 8, 10];
+      let t0 = 0, A = -1, snap = [];
+      // the mic: voice-like bursts on the even steps of two bars of the real beat clock
+      FP.rec.supported = () => true;
+      FP.rec.start = async () => { t0 = ctx.currentTime; };
+      FP.rec.stop = async () => {
+        const log = snap, rate = 22050, dur = ctx.currentTime - t0; // the step times of bars A and A+1, kept before they roll out of the log
+        const off = new OfflineAudioContext(1, Math.ceil(dur * rate), rate);
+        for (const bar of [A, A + 1]) for (const k of EVEN) {
+          const at = log.find((e) => e.bar === bar && e.step === k).t - t0 + lat();
+          const o = off.createOscillator(), g = off.createGain();
+          o.type = 'sawtooth'; o.frequency.value = 180;
+          g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(0.5, at + 0.02); g.gain.setValueAtTime(0.5, at + 0.12); g.gain.linearRampToValueAtTime(0, at + 0.16);
+          o.connect(g).connect(off.destination); o.start(at); o.stop(at + 0.2);
+        }
+        return { blob: E2E.wav((await off.startRendering()).getChannelData(0), rate), duration: dur, mime: 'audio/wav', t0 };
+      };
+      // speech recognition: hears what we say it heard, when we say it was said
+      let hear = null;
+      const said = [];
+      FP.voice.supported = () => true;
+      FP.voice.start = (now, text) => { hear = text; return true; };
+      FP.voice.stop = async () => ({ phrases: said, error: null });
+      S.settings.flowSayOk = true;
+
+      const before = bars().length;
+      document.querySelector('[data-a="flow"]').click(); await sleep(400);
+      const out = {};
+      document.querySelector('#fmsay').click(); await sleep(150);
+      out.listening = document.querySelector('#fmsay').classList.contains('on') && document.querySelector('.flowm').classList.contains('saying');
+      out.note = document.querySelector('#fmnote').textContent;
+      // two whole bars after the recording starts
+      const startOf = (bar) => { const e = snap.find((x) => x.bar === bar && x.step === 0) || FP.audio.timeline().log.find((x) => x.bar === bar && x.step === 0); return e && e.t; };
+      for (let i = 0; i < 100 && A < 0; i++) { await sleep(50); const e = FP.audio.timeline().log.find((x) => x.step === 0 && x.t > t0 + 0.05); if (e) A = e.bar; }
+      // keep the step times of bars A and A+1 as they come (the log only holds the last few)
+      const keep = new Map(), collect = () => FP.audio.timeline().log.forEach((e) => { if (e.bar === A || e.bar === A + 1) keep.set(`${e.bar}:${e.step}`, e); });
+      while (!keep.has(`${A + 1}:15`) || ctx.currentTime < keep.get(`${A + 1}:0`).t + 3.1) { collect(); await sleep(40); }
+      snap = [...keep.values()];
+      // each phrase: its first words come in ~0.7 s after they're said, and it's finished ~0.6 s after its last syllable
+      const phrase = (text, bar) => ({ text, tFirst: startOf(bar) + lat() + 0.7, tLast: startOf(bar) + lat() + 1.83 + 0.6, final: true });
+      said.push(phrase(A_WORDS, A));
+      hear('', said); await sleep(50);
+      out.live = document.querySelector('#fmin').value;
+      said.push(phrase(B_WORDS, A + 1));
+      hear('', said); await sleep(50);
+      out.preview = [...document.querySelectorAll('.fm-l')].map((p) => p.textContent);
+      // stop: the take is saved and its words go onto the steps
+      document.querySelector('#fmsay').click();
+      for (let i = 0; i < 100 && document.querySelector('#fmin').readOnly; i++) await sleep(100);
+      await sleep(300);
+      out.shown = [...document.querySelectorAll('.fm-l')].map((p) => p.textContent);
+      out.typing = !document.querySelector('#fmin').readOnly;
+      out.after = document.querySelector('#fmnote').textContent;
+      document.querySelector('#fmdone').click(); await sleep(600);
+      out.harvest = document.querySelector('.sheet h2')?.textContent;
+      document.querySelector('.sheet [data-close]')?.click(); await sleep(300);
+      out.added = bars().length - before;
+      out.steps = bars().slice(-2).map((b) => steps(b));
+      const takes = await FP.db.byIndex('recordings', 'fileId', S.cur.id);
+      out.take = takes.map((t) => t.name);
+      return out;
+    },
+    check(r, assert) {
+      assert.ok(r.listening);
+      assert.match(r.note, /Listening and recording/);
+      assert.equal(r.live, 'late night pen tight city', 'the bar being said shows where you would type');
+      assert.deepEqual(r.preview, ['late night pen tight city'], 'bar A is a line once bar B starts');
+      assert.deepEqual(r.shown, ['late night pen tight city', 'city lights glow late night']);
+      assert.ok(r.typing, 'back to typing after');
+      assert.equal(r.harvest, '2 bars written', JSON.stringify(r.steps));
+      assert.equal(r.added, 2, 'two bars, after a Flow label');
+      assert.deepEqual(r.steps, ['late · night · pen · tight · ci- · ty · · · · ·', 'ci- · ty · lights · glow · late · night · · · · ·'], 'on the steps they were said on');
+      assert.deepEqual(r.take, ['Flow take 1']);
+    },
+  },
+
+  {
+    name: 'backup: Everything is a .zip with the beats and takes — wiped and restored, the audio comes back byte for byte',
+    async run() {
+      const { sleep, menu } = E2E;
+      const song = S.files[0];
+      // a beat and a take on this device
+      const beatBytes = new Uint8Array(40000).map((_, i) => (i * 7) & 255), takeBytes = new Uint8Array(12000).map((_, i) => (i * 13) & 255);
+      await FP.db.put('beats', { id: 'b-test', name: 'Test beat', blob: new Blob([beatBytes], { type: 'audio/mpeg' }), bpm: 92, offset: 0.1, bars: 8, sections: [{ name: 'Intro', bars: 4 }], hits: null, wave: [0.1, 0.5] });
+      await FP.db.put('recordings', { id: 't-test', fileId: song.id, name: 'Take 1', blob: new Blob([takeBytes], { type: 'audio/webm' }), mime: 'audio/webm', duration: 3.2, created: Date.now() });
+      let saved = null;
+      window.download = (name, blob) => { saved = { name, blob }; };
+      document.querySelector('[data-a="settings"]').click(); await sleep(300);
+      document.querySelector('#exp').click(); await sleep(400);
+      const top = () => [...document.querySelectorAll('.sheet')].pop();
+      const out = { choices: [...top().querySelectorAll('.menu-i span')].map((x) => x.textContent), hint: top().querySelector('.menu-i small')?.textContent };
+      menu(/Everything/).click();
+      for (let i = 0; i < 50 && !saved; i++) await sleep(100);
+      out.name = saved && saved.name;
+      const files = await FP.zip.read(saved.blob);
+      out.inZip = [...files.keys()].sort();
+      // a new phone: the song, the beat and the take are gone
+      await FP.db.del('beats', 'b-test'); await FP.db.del('recordings', 't-test'); await FP.db.del('files', song.id);
+      location.hash = '#/'; await sleep(300);
+      // restore the .zip
+      closeAllSheets(); await sleep(300);
+      document.querySelector('[data-a="settings"]').click(); await sleep(300);
+      E2E.choose(document.querySelector('#impf'), new File([saved.blob], saved.name, { type: 'application/zip' })); await sleep(500);
+      out.confirm = top().querySelector('.msg')?.textContent;
+      top().querySelector('[data-a="yes"]').click(); await sleep(800);
+      const beat = await FP.db.get('beats', 'b-test'), take = await FP.db.get('recordings', 't-test');
+      const same = async (blob, bytes) => !!blob && blob.size === bytes.length && (await blob.arrayBuffer()).byteLength === bytes.length && new Uint8Array(await blob.arrayBuffer()).every((v, i) => v === bytes[i]);
+      out.beat = beat && { name: beat.name, bpm: beat.bpm, sections: beat.sections, type: beat.blob.type, same: await same(beat.blob, beatBytes) };
+      out.take = take && { fileId: take.fileId === song.id, type: take.blob.type, same: await same(take.blob, takeBytes) };
+      out.song = !!S.files.find((x) => x.id === song.id);
+      return out;
+    },
+    check(r, assert) {
+      assert.deepEqual(r.choices, ['Everything', 'Lyrics only']);
+      assert.match(r.hint, /1 beat and 1 take · \.zip/);
+      assert.match(r.name, /^flowpad-backup-\d{4}-\d\d-\d\d\.zip$/);
+      assert.deepEqual(r.inZip, ['backup.json', 'beats/b-test.mp3', 'takes/t-test.webm']);
+      assert.match(r.confirm, /and 2 beats and takes will be added/);
+      assert.deepEqual(r.beat, { name: 'Test beat', bpm: 92, sections: [{ name: 'Intro', bars: 4 }], type: 'audio/mpeg', same: true });
+      assert.deepEqual(r.take, { fileId: true, type: 'audio/webm', same: true });
+      assert.ok(r.song);
+    },
+  },
+
+  {
+    name: 'fit to the beat: a line’s stressed syllables onto the bar’s kicks and snares, words in order',
+    async run() {
+      const { sleep, bars, menu, type } = E2E;
+      document.querySelector('.row').click(); await sleep(500);
+      document.querySelector('[data-a="add-bar"]').click(); await sleep(150);
+      await type('never gonna stop until I make it to the top');
+      document.querySelector('#cin').blur(); await sleep(300);
+      const B = () => bars()[bars().length - 1];
+      const before = [...B().querySelectorAll('.ct')].map((c) => c.textContent).filter(Boolean).join(' ');
+      B().querySelector('[data-a="bar-menu"]').click(); await sleep(300);
+      menu(/Rhythm/).click(); await sleep(300);
+      [...document.querySelectorAll('.sheet .flow-i .menu-i')].find((b) => /Fit to the beat/.test(b.textContent)).click(); await sleep(400);
+      const cells = [...B().querySelectorAll('.cell')];
+      const stressed = cells.map((c, k) => (c.querySelector('.ct.s1') && c.querySelector('.ct').textContent ? k : -1)).filter((k) => k >= 0);
+      // the bar's own drums: the song beat's kicks and snares
+      const r = +B().dataset.r, st = barSteps(S.cur, r);
+      const drums = [...Array(16).keys()].filter((k) => st.kick[k] || st.snare[k] || (st.clap && st.clap[k]));
+      return {
+        toast: document.querySelector('#toast').textContent,
+        same: [...B().querySelectorAll('.ct')].map((c) => c.textContent).filter(Boolean).join(' ') === before,
+        stressed, drums,
+      };
+    },
+    check(r, assert) {
+      assert.match(r.toast, /“Fit to the beat” applied/);
+      assert.ok(r.same, 'the same syllables, in the same order');
+      assert.ok(r.stressed.length >= 4, `stresses: ${r.stressed}`);
+      assert.ok(r.stressed.every((k) => r.drums.includes(k) || k % 2 === 0), `every stress on a drum or an 8th: ${r.stressed} vs ${r.drums}`);
+      assert.ok(r.stressed.filter((k) => r.drums.includes(k)).length >= 3, `most stresses on the drums: ${r.stressed} vs ${r.drums}`);
     },
   },
 
@@ -843,7 +1119,7 @@ export default [
       assert.match(r.toast, /“On the beat” appliedUndo/);
       assert.ok(r.undone.startsWith('Late'), r.undone);
       assert.deepEqual(r.barMenu, ['Rhythm…', 'Hear this bar', 'Hear all bars', 'Insert bar above', 'Insert bar below', 'Clear bar', 'Delete bar']);
-      assert.deepEqual(r.flows.slice(0, 3), ['Spread evenly', 'One syllable per step', 'My flow']);
+      assert.deepEqual(r.flows.slice(0, 4), ['Spread evenly', 'One syllable per step', 'Fit to the beat', 'My flow']);
       assert.ok(r.flows.includes('Straight 8ths'));
     },
   },
@@ -933,7 +1209,7 @@ export default [
       return out;
     },
     check(r, assert) {
-      assert.deepEqual(r.create, ['New song', 'New project']);
+      assert.deepEqual(r.create, ['New song', 'Freewrite', 'New project']);
       assert.match(r.rowSub || '', /1 song/);
       assert.equal(r.beatPanel, 'Beat');
       assert.equal(r.takesEmpty, 'No takes yet');

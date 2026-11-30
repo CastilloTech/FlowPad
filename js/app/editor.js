@@ -91,6 +91,7 @@ function Editor(id) {
     <div class="write-meta">
       <button class="stat" id="stat" data-a="stats" aria-label="Song stats and syllable target"></button>
       <span class="ur"><button class="icon-btn" id="bundo" data-a="undo" aria-label="Undo" title="Undo (Ctrl+Z)" disabled>${icon('undo')}</button><button class="icon-btn" id="bredo" data-a="redo" aria-label="Redo" title="Redo (Ctrl+Shift+Z)" disabled>${icon('redo')}</button></span>
+      <button class="chip sm" data-a="flow" aria-label="Flow mode: write without stopping">${icon('pen', 'sm')}Flow</button>
       <button class="chip sm" data-a="fdef" aria-label="Song beat">${icon('drum', 'sm')}<span id="songbeat">${esc(patName(f.beat.def))}</span></button>
     </div>
     <div class="gsheet" id="gsheet">
@@ -417,7 +418,8 @@ function Editor(id) {
     // into place, moving only what's out of order
     els.forEach((el, i) => { if (box.children[i] !== el) box.insertBefore(el, box.children[i] || null); });
     applyState();
-    $('#stat').textContent = n ? `${plural(n, 'bar')} · avg ${Math.round(total / n)} syl` : 'Add a bar to start';
+    // two short lines, so they fit beside the buttons on a phone
+    $('#stat').innerHTML = n ? `<b>${plural(n, 'bar')}</b><span title="About ${Math.round(total / n)} syllables a bar">~${Math.round(total / n)} syl</span>` : '<b>Add a bar</b><span>to start</span>';
     placeInput();
   }
   /** The sheet got wider or narrower, or the steps bigger: every bar's steps are fitted again. */
@@ -1130,6 +1132,7 @@ function Editor(id) {
     sheet({
       title: rows[r].text,
       items: [
+        { label: 'Harvest lines…', icon: 'sparkle', hint: 'Pick the lines that hit, copy them on', onClick: () => { let z = r; while (z + 1 < rows.length && rows[z + 1].type !== 'label') z++; harvestSheet(ed, r + 1, z, rows[r].text); } },
         { label: 'Rename section', icon: 'edit', onClick: async () => { const v = await ask({ title: 'Rename section', value: rows[r].text }); if (v) { rows[r].text = v; commit(); } } },
         { label: 'Remove label', icon: 'trash', danger: true, onClick: () => { rows.splice(r, 1); if (cur && cur.r > r) cur.r--; commit(); } },
       ],
@@ -1221,10 +1224,21 @@ function Editor(id) {
     const SPREAD = [
       { name: 'Spread evenly', mode: 'even', note: 'Across the whole bar' },
       { name: 'One syllable per step', mode: 'pack', note: 'Fast, from the first step' },
+      { name: 'Fit to the beat', mode: 'fit', note: 'Stressed syllables on the kicks and snares' },
     ];
     // an imported beat: rhythms from its own drums in this bar (and, over a section, in each bar)
     const ord = (i) => rows.slice(0, i + 1).filter((x) => x.type === 'bar').length - 1;
     const beatSteps = (i, pick) => { const h = hitsFor(ord(i)); return h ? range(16).filter((x) => pick.some((t) => h[t][x])) : []; };
+    /** A line fitted onto bar i's drums: its stressed syllables on the kicks and snares (or the beats). */
+    const fitCells = (text, i) => {
+      if (SH.sylPieces(text).length > 16) return spreadCells(text, 'pack', 16); // too many to fit: one a step
+      const packed = spreadCells(text, 'pack', 16), v = barView(packed);
+      const stress = packed.map((c, k) => (c.trim() ? v.cls[k] === 's1' : null)).filter((x) => x !== null);
+      const st = f.track && !f.track.drums ? hitsFor(ord(i)) : barSteps(f, i);
+      const drums = st && new Set(range(16).filter((x) => ['kick', 'snare', 'clap'].some((t) => st[t] && st[t][x])));
+      const steps = FP.cadence.fit(stress, drums);
+      return steps ? SH.applyFlow(text, steps, 16) : packed;
+    };
     const seen = new Set();
     const BEAT = !f.track ? [] : [
       { name: 'On the kicks', pick: ['kick'] },
@@ -1241,7 +1255,7 @@ function Editor(id) {
         <label class="set-row"><div><div class="lbl">Whole section</div><div class="sub">Every bar until the next blank line or label</div></div><input type="checkbox" class="switch" id="fwhole"></label>
         <button class="btn block ftap" data-a="ftap">${icon('drum', 'sm')}Tap a cadence in</button>
         ${R.guide ? `<button class="btn block" data-a="fguide">${icon('x', 'sm')}Clear this bar’s guide</button>` : ''}
-        ${all.map((fl, i) => `${BEAT.length && i === SPREAD.length ? '<div class="sec-h">From your beat’s drums</div>' : ''}${BEAT.length && i === SPREAD.length + BEAT.length ? '<div class="sec-h">Cadences</div>' : ''}<div class="flow-i"><button class="menu-i" data-fi="${i}">${fl.mode ? `${icon(fl.mode === 'even' ? 'flow' : 'drum')}<span>${esc(fl.name)}</span>` : `${flowDots(fl.steps, fl.n)}<span>${esc(fl.name)}</span>`}${fl.note ? `<small>${esc(fl.note)}</small>` : ''}</button>${fl.steps ? `<button class="icon-btn muted" data-fplay="${i}" aria-label="Hear ${esc(fl.name)}">${icon('play', 'sm')}</button>` : ''}${fl.user ? `<button class="icon-btn muted" data-fdel="${i}" aria-label="Delete ${esc(fl.name)}">${icon('x')}</button>` : ''}</div>`).join('')}
+        ${all.map((fl, i) => `${BEAT.length && i === SPREAD.length ? '<div class="sec-h">From your beat’s drums</div>' : ''}${BEAT.length && i === SPREAD.length + BEAT.length ? '<div class="sec-h">Cadences</div>' : ''}<div class="flow-i"><button class="menu-i" data-fi="${i}">${fl.mode ? `${icon(fl.mode === 'even' ? 'flow' : fl.mode === 'fit' ? 'sparkle' : 'drum')}<span>${esc(fl.name)}</span>` : `${flowDots(fl.steps, fl.n)}<span>${esc(fl.name)}</span>`}${fl.note ? `<small>${esc(fl.note)}</small>` : ''}</button>${fl.steps ? `<button class="icon-btn muted" data-fplay="${i}" aria-label="Hear ${esc(fl.name)}">${icon('play', 'sm')}</button>` : ''}${fl.user ? `<button class="icon-btn muted" data-fdel="${i}" aria-label="Delete ${esc(fl.name)}">${icon('x')}</button>` : ''}</div>`).join('')}
         ${has ? `<button class="btn block fsave" data-a="fsave">${icon('bank', 'sm')}Save this bar’s rhythm</button>` : ''}`,
       actions: {
         fsave: () => { sh.close(); saveFlow(r); },
@@ -1284,7 +1298,7 @@ function Editor(id) {
         const text = barView(rows[i].cells).text;
         // the beat's drums: each bar on its own bar of the beat
         const steps = fl.pick ? (i === r ? fl.steps : beatSteps(i, fl.pick)) : fl.steps;
-        if (text && (fl.mode || steps.length)) rows[i].cells = fl.mode ? spreadCells(text, fl.mode, rows[i].cells.length) : SH.applyFlow(text, steps, fl.n || 16);
+        if (text && (fl.mode || steps.length)) rows[i].cells = fl.mode === 'fit' ? fitCells(text, i) : fl.mode ? spreadCells(text, fl.mode, rows[i].cells.length) : SH.applyFlow(text, steps, fl.n || 16);
       }
       sh.close();
       commit();
@@ -1490,10 +1504,21 @@ function Editor(id) {
 
   // ----- Rhymes panel: follows the line you're writing unless you search -----
   const rhy = { q: '', kind: 'perfect', follow: true, req: 0 };
+  /** What Multis rhymes on: the word you're on, with the word before it when it's one syllable ("pen tight"). */
+  const multiTarget = () => {
+    const w = target();
+    if (!w || syl.count(w) >= 2 || !cur || !isBarRow(cur.r)) return w;
+    const start = f.text.split('\n').slice(0, cur.r).reduce((n, l) => n + l.length + 1, 0);
+    const upto = barView(rows[cur.r].cells.map((c, k) => (k <= cur.k ? c : ''))).text;
+    const before = f.text.slice(0, start + upto.length), i = before.toLowerCase().lastIndexOf(w.toLowerCase());
+    const prev = i > 0 && before.slice(0, i).match(/([A-Za-z'’]+)[^A-Za-z'’\n]*$/);
+    return prev ? `${prev[1]} ${w}` : w;
+  };
+  const followed = () => (rhy.kind === 'multi' ? multiTarget() : target());
   function PRhymes() {
-    if (rhy.follow && !rhy.q) rhy.q = target();
+    if (rhy.follow && !rhy.q) rhy.q = followed();
     panel.innerHTML = `<div class="ph"><form class="search sm grow" id="rf">${icon('search', 'sm')}<input id="rq" value="${esc(rhy.q)}" placeholder="Rhymes for…" autocomplete="off" autocapitalize="off" enterkeyhint="search" aria-label="Word to rhyme"></form>${closeBtn}</div>
-      <div class="seg wide" id="rk">${[['perfect', 'Perfect'], ['near', 'Near'], ['sound', 'Sounds like']].map(([k, l]) => `<button type="button" data-k="${k}" class="${rhy.kind === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+      <div class="seg wide" id="rk">${[['perfect', 'Perfect'], ['near', 'Near'], ['multi', 'Multis'], ['sound', 'Sounds']].map(([k, l]) => `<button type="button" data-k="${k}" class="${rhy.kind === k ? 'on' : ''}">${l}</button>`).join('')}</div>
       <div id="rres"></div>`;
     const rq = $('#rq');
     let t = 0;
@@ -1504,6 +1529,7 @@ function Editor(id) {
       if (!b) return;
       rhy.kind = b.dataset.k;
       $$('#rk button').forEach((x) => x.classList.toggle('on', x === b));
+      if (rhy.follow) { const q = followed(); if (q) { rhy.q = q; $('#rq').value = q; } } // Multis: the phrase, not just the word
       runRhymes();
     });
     bindWordChips($('#rres'), {
@@ -1514,6 +1540,7 @@ function Editor(id) {
     runRhymes();
   }
   function followRhymes(w) {
+    if (rhy.kind === 'multi') w = multiTarget();
     if (S.panel !== 'rhymes' || !rhy.follow || !w || w.toLowerCase() === rhy.q.toLowerCase()) return;
     rhy.q = w;
     const rq = $('#rq');
@@ -1526,10 +1553,10 @@ function Editor(id) {
     if (!w) { $('#rres').innerHTML = '<div class="loading">Write a line, or type a word above.</div>'; return; }
     const my = ++rhy.req;
     $('#rres').innerHTML = '<div class="loading">Finding rhymes…</div>';
-    const r = await words.rhymes(w, rhy.kind);
+    const r = rhy.kind === 'multi' ? await words.multis(w) : await words.rhymes(w, rhy.kind);
     const res = $('#rres');
     if (my !== rhy.req || !res) return;
-    if (!r.list.length) { res.innerHTML = `<div class="loading">Nothing found for “${esc(w)}”.${rhy.kind === 'perfect' ? ' Try Near.' : ''}</div>`; return; }
+    if (!r.list.length) { res.innerHTML = `<div class="loading">${rhy.kind === 'multi' && syl.count(w) < 2 ? 'Multis rhyme over two or three syllables — type a phrase like “pen tight”.' : `Nothing found for “${esc(w)}”.${rhy.kind === 'perfect' ? ' Try Near.' : ''}`}</div>`; return; }
     const by = {};
     r.list.forEach((x) => { (by[x.n] = by[x.n] || []).push(x); });
     res.innerHTML = Object.keys(by).sort((a, b) => a - b).map((n) =>
@@ -1541,8 +1568,19 @@ function Editor(id) {
   // ---------------- the audio side (js/app/editor-audio.js) ----------------
   // It shares this song and the cursor / playhead through `ed`: plain values, functions,
   // and getters/setters onto this function's own state.
+  /** Bars a..z as the sheet shows their words — rhyme underlines, rhyme chains — for the harvest. */
+  function linesFor(a, z) {
+    const views = rows.map((x) => (x.type === 'bar' ? barView(x.cells) : null));
+    const fams = rhymeFamilies(views), marks = chainMarks(views), out = [];
+    for (let i = a; i <= z && i < rows.length; i++) {
+      if (!views[i] || !views[i].text) continue;
+      const mk = marks.get(i), html = lineHTML(views[i].text, fams.get(i) || {}, mk);
+      out.push({ r: i, text: views[i].text, html, rhyme: /data-r=/.test(html), multi: !!(mk && mk.some((m) => m >= 0)) });
+    }
+    return out;
+  }
   const ed = {
-    f, rows, box, inp, panel, stripEl, closeBtn, gone: false,
+    f, rows, box, inp, panel, stripEl, closeBtn, gone: false, linesFor,
     commit, paintAll, blkEl, updateStrip, beatChanged,
     get cur() { return cur; }, set cur(v) { cur = v; },
     get nowLine() { return nowLine; }, set nowLine(v) { nowLine = v; },
@@ -1550,8 +1588,17 @@ function Editor(id) {
     get nowCell() { return nowCell; }, set nowCell(v) { nowCell = v; },
     undo: () => undo(), saveFlow: (r) => saveFlow(r), flowDots: (s0, n) => flowDots(s0, n), activate: (r, k) => activate(r, k),
   };
-  const { PBeat, PTakes, syncTransport, updateTransportUI, stopPlayer, finishRec, loadTrack, hearBar, hearSong, tapCadence, hitsFor: beatHits } = editorAudio(ed);
+  const { PBeat, PTakes, syncTransport, updateTransportUI, stopPlayer, finishRec, loadTrack, hearBar, hearSong, tapCadence, hitsFor: beatHits, sayTake } = editorAudio(ed);
   hitsFor = beatHits;
+
+  // ----- Flow mode: write without stopping (js/app/flow.js) -----
+  let flow = null;
+  VA.flow = () => {
+    if (flow) return;
+    if (S.panel) togglePanel(S.panel);
+    inp.blur();
+    flow = flowMode(ed, { syncTransport, stopPlayer, updateTransportUI, sayTake, onClose: () => { flow = null; } });
+  };
 
   // ----- Bank panel -----
   function PBank() {
@@ -1619,6 +1666,7 @@ function Editor(id) {
   window.addEventListener('resize', onResize);
   onLeave(() => {
     ed.gone = true;
+    if (flow) flow.close();
     if (versionKey(f) !== openedAs) snapshot(f, 'Edited'); // the song as this session left it
     onScreen.disconnect();
     dragEnd(false);
@@ -1653,6 +1701,7 @@ function Editor(id) {
     renderPanel();
     updateStrip(true);
     updateTransportUI();
+    if (S.flowNext) { S.flowNext = false; VA.flow(); } // Freewrite from the home screen
   };
   // a long song: the screen comes up at once with placeholder bars, and fills in on the next frame
   if (rows.length > 60) {

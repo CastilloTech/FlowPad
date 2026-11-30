@@ -44,7 +44,7 @@ function Home() {
 
   VA.qsong = quickFile;
   VA.qproj = newProject;
-  VA.backup = () => { exportBackup(); rerender(); };
+  VA.backup = () => backupSheet(rerender);
   VA.snooze = () => { S.settings.backupSnooze = Date.now() + 3 * 864e5; saveSettings(); rerender(); };
   VA.install = async () => { await installNow(); rerender(); };
   VA.noinstall = () => { S.settings.installDismissed = true; saveSettings(); rerender(); };
@@ -52,6 +52,7 @@ function Home() {
     title: 'Create',
     items: [
       { label: 'New song', icon: 'file', hint: 'Start writing now', onClick: quickFile },
+      { label: 'Freewrite', icon: 'pen', hint: 'A new song in Flow mode: write over the beat without stopping', onClick: () => { S.flowNext = true; quickFile(); } },
       { label: 'New project', icon: 'project', hint: 'Album, mixtape, EP', onClick: newProject },
     ],
   });
@@ -201,8 +202,8 @@ function openSettings() {
       <div class="set-sec">Your data</div>
       <button class="menu-i" id="exp">${icon('download')}<span>Back up everything</span><small>${S.settings.lastBackup ? `Last: ${ago(S.settings.lastBackup)}` : 'Never backed up'}</small></button>
       <button class="menu-i" id="imp">${icon('upload')}<span>Restore a backup</span></button>
-      <input type="file" id="impf" accept="application/json,.json" hidden>
-      <p class="src">Your songs live on this device${persisted ? ' and are protected from automatic clearing' : ' — the browser can clear them if space runs low, so back up now and then'}. A backup holds your songs, folders and drum patterns.</p>
+      <input type="file" id="impf" accept="application/json,.json,application/zip,.zip" hidden>
+      <p class="src">Your songs, beats and takes live on this device${persisted ? ' and are protected from automatic clearing' : ' — the browser can clear them if space runs low, so back up now and then'}. <b>Everything</b> is a .zip with your beats and takes too; <b>Lyrics only</b> is a small file of your songs, folders and drum patterns.</p>
       <div class="set-sec">About</div>
       <a class="menu-i" href="privacy.html" target="_blank" rel="noopener">${icon('file')}<span>Privacy</span><small>What stays on your device</small></a>
       <a class="menu-i" href="https://github.com/CastilloTech/FlowPad/issues/new" target="_blank" rel="noopener">${icon('pen')}<span>Send feedback</span><small>GitHub</small></a>`,
@@ -240,23 +241,12 @@ function openSettings() {
   const hap = $('#hap', el);
   if (hap) hap.addEventListener('change', (e) => { S.settings.haptics = e.target.checked; saveSettings(); buzz(10); });
   $('#onl', el).addEventListener('change', (e) => { S.settings.online = e.target.checked; syl.online = e.target.checked; saveSettings(); });
-  $('#exp', el).addEventListener('click', () => { exportBackup(); $('#exp small', el).textContent = 'Last: just now'; });
+  $('#exp', el).addEventListener('click', () => backupSheet(() => { const sm = $('#exp small', el); if (sm) sm.textContent = 'Last: just now'; }));
   $('#imp', el).addEventListener('click', () => $('#impf', el).click());
   $('#impf', el).addEventListener('change', async (e) => {
     const fl = e.target.files[0];
     if (!fl) return;
-    try {
-      const data = JSON.parse(await fl.text());
-      if (data.app !== 'FlowPad') throw new Error('not a FlowPad backup');
-      const n = (data.files || []).length;
-      if (!(await confirmBox({ title: 'Restore this backup?', message: `${plural(n, 'song')} will be added to your library. Songs that are already here are updated to the backup.`, ok: 'Restore' }))) return;
-      for (const s of ['projects', 'folders', 'files', 'patterns']) for (const o of data[s] || []) await db.put(s, o);
-      await load();
-      toast('Backup restored');
-      closeAllSheets();
-      go('#/');
-    } catch (err) {
-      toast('That file isn’t a FlowPad backup');
-    }
+    e.target.value = '';
+    if (await restoreBackup(fl)) { closeAllSheets(); go('#/'); }
   });
 }

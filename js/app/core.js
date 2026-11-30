@@ -204,7 +204,7 @@ let coachLast = 0;
 /** Show tip `id` by `anchor` unless it's been seen (or another just showed). Any touch or a few seconds closes it. */
 function coach(id, anchor, text) {
   const seen = (S.settings.coached = S.settings.coached || {});
-  if (seen[id] || !anchor || !anchor.isConnected || $('.coach') || openSheets.length || Date.now() - coachLast < 15000) return false;
+  if (seen[id] || !anchor || !anchor.isConnected || document.body.classList.contains('flowing') || $('.coach') || openSheets.length || Date.now() - coachLast < 15000) return false;
   const r = anchor.getBoundingClientRect();
   if (r.bottom < 0 || r.top > innerHeight || !r.width) return false;
   seen[id] = Date.now();
@@ -720,13 +720,85 @@ async function protectStorage() {
     persisted = (await navigator.storage.persisted()) || (await navigator.storage.persist());
   } catch (e) { /* not supported */ }
 }
-function exportBackup() {
-  const data = { app: 'FlowPad', version: 1, exported: new Date().toISOString(), projects: S.projects, folders: S.folders, files: S.files, patterns: S.patterns };
-  download(`flowpad-backup-${new Date().toISOString().slice(0, 10)}.json`, new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }));
+const backupData = () => ({ app: 'FlowPad', version: 1, exported: new Date().toISOString(), projects: S.projects, folders: S.folders, files: S.files, patterns: S.patterns });
+const backupDay = () => new Date().toISOString().slice(0, 10);
+function backedUp() {
   S.settings.lastBackup = Date.now();
   S.settings.backupSnooze = 0;
   saveSettings();
+}
+/** Lyrics only: songs, folders and drum patterns, as a small .json. */
+function exportBackup() {
+  download(`flowpad-backup-${backupDay()}.json`, new Blob([JSON.stringify(backupData(), null, 1)], { type: 'application/json' }));
+  backedUp();
   toast('Backup saved — keep it somewhere safe (Drive, email, cloud)');
+}
+const AUDIO_EXT = { 'audio/mpeg': 'mp3', 'audio/mp3': 'mp3', 'audio/mp4': 'm4a', 'audio/x-m4a': 'm4a', 'audio/aac': 'aac', 'audio/webm': 'webm', 'audio/ogg': 'ogg', 'audio/wav': 'wav', 'audio/x-wav': 'wav', 'audio/flac': 'flac', 'video/mp4': 'mp4', 'video/quicktime': 'mov' };
+const extOf = (type) => AUDIO_EXT[String(type || '').split(';')[0]] || 'bin';
+/** What a full backup will hold, and how big it'll be. */
+async function backupAudio() {
+  const [beats, takes] = await Promise.all([db.all('beats'), db.all('recordings')]);
+  const size = [...beats, ...takes].reduce((n, x) => n + ((x.blob && x.blob.size) || 0), 0);
+  return { beats, takes, size };
+}
+const mb = (n) => `${n < 1e6 ? '< 1' : Math.round(n / 1e6)} MB`;
+/**
+ * Everything: a .zip of the lyrics backup plus every imported beat and take as its own audio
+ * file (backup.json says which is which), so a new phone or a cleared browser gets them all back.
+ */
+async function exportFull() {
+  const { beats, takes } = await backupAudio();
+  const strip = (x, dir) => { const { blob, ...rest } = x; return blob ? { ...rest, audio: `${dir}/${x.id}.${extOf(blob.type)}`, audioType: blob.type } : rest; };
+  const data = { ...backupData(), beats: beats.map((b) => strip(b, 'beats')), recordings: takes.map((t) => strip(t, 'takes')) };
+  const entries = [{ name: 'backup.json', data: JSON.stringify(data, null, 1) }];
+  [...beats, ...takes].forEach((x, i) => { const m = (i < beats.length ? data.beats : data.recordings)[i < beats.length ? i : i - beats.length]; if (x.blob && m.audio) entries.push({ name: m.audio, data: x.blob }); });
+  toast('Packing your backup…');
+  const zip = await FP.zip.build(entries);
+  download(`flowpad-backup-${backupDay()}.zip`, zip);
+  backedUp();
+  toast(`Backup saved (${mb(zip.size)}) — keep it somewhere safe (Drive, email, cloud)`);
+}
+/** Back up: everything (with the audio), or just the lyrics. */
+async function backupSheet(after) {
+  const { beats, takes, size } = await backupAudio();
+  const what = [beats.length && plural(beats.length, 'beat'), takes.length && plural(takes.length, 'take')].filter(Boolean).join(' and ');
+  sheet({
+    title: 'Back up',
+    items: [
+      { label: 'Everything', icon: 'download', hint: `Songs, patterns${what ? `, ${what}` : ''} · .zip · ${mb(size)}`, onClick: async () => { try { await exportFull(); } catch (e) { toast('Couldn’t pack the backup — try Lyrics only'); } if (after) after(); } },
+      { label: 'Lyrics only', icon: 'file', hint: 'Songs, folders and patterns · small .json', onClick: () => { exportBackup(); if (after) after(); } },
+    ],
+  });
+}
+/** Restore a .json or .zip backup: added to the library, songs already here updated to it. */
+async function restoreBackup(fl) {
+  let data, files = null;
+  try {
+    if (/\.zip$/i.test(fl.name) || fl.type === 'application/zip' || fl.type === 'application/x-zip-compressed') {
+      files = await FP.zip.read(fl);
+      data = JSON.parse(await files.get('backup.json').text());
+    } else data = JSON.parse(await fl.text());
+    if (!data || data.app !== 'FlowPad') throw new Error('not a FlowPad backup');
+  } catch (err) {
+    toast('That file isn’t a FlowPad backup');
+    return false;
+  }
+  const n = (data.files || []).length, audio = files ? (data.beats || []).length + (data.recordings || []).length : 0;
+  if (!(await confirmBox({ title: 'Restore this backup?', message: `${plural(n, 'song')}${audio ? ` and ${(audio === 1 ? '1 beat or take' : `${audio} beats and takes`)}` : ''} will be added. Songs that are already here are updated to the backup.`, ok: 'Restore' }))) return false;
+  for (const s of ['projects', 'folders', 'files', 'patterns']) for (const o of data[s] || []) await db.put(s, o);
+  if (files) {
+    for (const [store, list] of [['beats', data.beats], ['recordings', data.recordings]]) {
+      for (const m of list || []) {
+        const b = m.audio && files.get(m.audio);
+        if (!b) continue;
+        const { audio: _, audioType, ...rec } = m;
+        await db.put(store, { ...rec, blob: new Blob([b], { type: audioType || '' }) });
+      }
+    }
+  }
+  await load();
+  toast('Backup restored');
+  return true;
 }
 // ---------- installing the app (home screen, full-screen, offline, storage kept more reliably) ----------
 let installEvt = null; // Chrome / Edge / Android hand us their install prompt to show at a good moment

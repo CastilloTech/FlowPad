@@ -85,5 +85,42 @@
     return [...new Set(taps.filter((t) => t >= -barDur / (2 * n) && t < barDur - barDur / (2 * n)).map((t) => Math.max(0, Math.round((t / barDur) * n))))].sort((a, b) => a - b);
   }
 
-  FP.cadence = { hitsOf, inPocket, pocket, similarity, repeats, variety, fromTaps };
+  /**
+   * Fit a line onto the beat. stress: its syllables in order (true = stressed); drums: the steps
+   * (of n) where the kick or snare hits, or null. Chooses a step for each syllable — in order, one
+   * each — so the stressed ones land on the drums (or else the beats, or the 8ths), the others fall
+   * between them, and the spacing stays close to even. Returns the steps, or null if there are more
+   * syllables than steps.
+   */
+  function fit(stress, drums, n = 16) {
+    const m = stress.length;
+    if (!m || m > n) return null;
+    const ideal = n / m, q = n / 4;
+    const place = (k, s) => {
+      const onDrum = !!(drums && drums.has(k)), beat = k % q === 0, eighth = k % (q / 2) === 0;
+      if (s) return onDrum ? 0 : beat ? 1 : eighth ? 2.5 : 5;
+      return onDrum ? 1.5 : 0; // the drums are for the stresses
+    };
+    const gap = (d) => 0.2 * (d - ideal) ** 2;
+    // best[i][k]: the lowest cost with syllable i on step k; from[i][k]: where syllable i−1 went
+    const best = [], from = [];
+    for (let i = 0; i < m; i++) {
+      best.push(new Array(n).fill(Infinity));
+      from.push(new Array(n).fill(-1));
+      for (let k = i; k <= n - m + i; k++) {
+        if (i === 0) { best[0][k] = place(k, stress[0]) + 0.15 * k; continue; } // a pickup is fine, a late start costs a little
+        for (let j = i - 1; j < k; j++) {
+          const c = best[i - 1][j] + gap(k - j);
+          if (c < best[i][k]) { best[i][k] = c; from[i][k] = j; }
+        }
+        best[i][k] += place(k, stress[i]);
+      }
+    }
+    let k = best[m - 1].indexOf(Math.min(...best[m - 1]));
+    const steps = [];
+    for (let i = m - 1; i >= 0; i--) { steps.unshift(k); k = from[i][k]; }
+    return steps;
+  }
+
+  FP.cadence = { hitsOf, inPocket, pocket, similarity, repeats, variety, fromTaps, fit };
 })();

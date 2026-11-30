@@ -25,8 +25,9 @@
         const x = phrases[base + i] || (phrases[base + i] = { text: '', tFirst: t, tLast: t });
         x.text = e.results[i][0].transcript;
         x.tLast = t;
+        x.final = e.results[i].isFinal; // the recogniser won't change it any more
       }
-      if (onText) onText(phrases.map((p) => p.text.trim()).filter(Boolean).join(' '));
+      if (onText) onText(phrases.map((p) => p.text.trim()).filter(Boolean).join(' '), phrases);
     };
     r.onerror = (e) => { if (e.error !== 'no-speech' && e.error !== 'aborted') failed = e.error; };
     r.onend = () => {
@@ -40,7 +41,10 @@
     r.start();
   }
 
-  /** Start listening. `now` is the audio clock; `text(t)` gets the running transcript. */
+  /**
+   * Start listening. `now` is the clock phrases are stamped on; `text(t, phrases)` gets the running
+   * transcript, and the phrases so far ({ text, tFirst, tLast, final }).
+   */
   function start(now, text) {
     if (!SR) return false;
     clock = now; onText = text; phrases = []; failed = null; active = true; done = null;

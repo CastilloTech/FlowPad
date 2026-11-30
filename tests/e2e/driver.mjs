@@ -2,7 +2,7 @@
 // Finds Chrome / Chromium / Edge (or $CHROME_PATH), opens a fresh profile, emulates a phone,
 // and evaluates code in the page. Uncaught page errors are collected so tests can fail on them.
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -20,10 +20,22 @@ const CANDIDATES = [
 export const findBrowser = () => CANDIDATES.find((p) => existsSync(p));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/** Test profiles left behind (a run that crashed, a file still locked): gone once they're an hour old. */
+function sweepProfiles() {
+  try {
+    for (const d of readdirSync(tmpdir())) {
+      if (!d.startsWith('flowpad-e2e-')) continue;
+      const p = join(tmpdir(), d);
+      try { if (Date.now() - statSync(p).mtimeMs > 3600e3) rmSync(p, { recursive: true, force: true }); } catch { /* in use */ }
+    }
+  } catch { /* no temp listing */ }
+}
+
 export async function launch({ width = 390, height = 844, scale = 2, mobile = true } = {}) {
   const exe = findBrowser();
   if (!exe) throw new Error('No Chrome, Chromium or Edge found — set CHROME_PATH');
   const port = 9300 + Math.floor(Math.random() * 600);
+  sweepProfiles();
   const profile = mkdtempSync(join(tmpdir(), 'flowpad-e2e-'));
   const proc = spawn(exe, [
     '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
@@ -68,10 +80,12 @@ export async function launch({ width = 390, height = 844, scale = 2, mobile = tr
     async screenshot() { const m = await send('Page.captureScreenshot', { format: 'png' }); return Buffer.from(m.result.data, 'base64'); },
     async close() {
       try { ws.close(); } catch { /* closed */ }
+      const gone = new Promise((r) => { if (proc.exitCode !== null) r(); else proc.once('exit', r); });
       if (process.platform === 'win32') spawn('taskkill', ['/PID', String(proc.pid), '/T', '/F'], { stdio: 'ignore' });
       else proc.kill('SIGKILL');
-      await sleep(400);
-      try { rmSync(profile, { recursive: true, force: true }); } catch { /* still locked */ }
+      await Promise.race([gone, sleep(5000)]);
+      // its profile: Chrome's helpers can hold files a moment after it exits (Windows), so retry
+      try { rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 250 }); } catch { /* swept next launch */ }
     },
   };
 }

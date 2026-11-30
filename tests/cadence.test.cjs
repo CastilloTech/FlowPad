@@ -55,3 +55,25 @@ test('pushing words along a triplet bar carries over at its own last step', () =
   assert.equal(show(rows[1].cells), 'l');
   assert.equal(SH.applyFlow('one two three', [0, 3, 6], 12).length, 12);
 });
+
+test('fit: stressed syllables land on the kicks and snares, in order, evenly spaced between', () => {
+  // LATE night PEN tight CI-ty LIGHTS glow: stresses on 1, 3, 5, 7; kick on 1 and 3 (steps 0, 8), snare on 2 and 4 (4, 12)
+  const stress = [true, false, true, false, true, false, true, false];
+  const steps = C.fit(stress, new Set([0, 4, 8, 12]));
+  assert.deepEqual(steps.filter((_, i) => stress[i]), [0, 4, 8, 12]);
+  assert.ok(steps.every((k, i) => i === 0 || k > steps[i - 1]), 'in order, one step each');
+});
+
+test('fit: with no drums the stresses go on the beats; a stress-heavy line takes the drums it can', () => {
+  const s = C.fit([true, false, false, true], null);
+  assert.ok(s[0] % 4 === 0 && s[3] % 4 === 0, `stresses on beats: ${s}`);
+  // a kick on step 6 pulls the stress there rather than to the beat
+  const k = C.fit([false, false, true, false], new Set([6]));
+  assert.equal(k[2], 6);
+});
+
+test('fit: more syllables than steps is no fit', () => {
+  assert.equal(C.fit(new Array(17).fill(false), null), null);
+  assert.equal(C.fit([], null), null);
+  assert.equal(C.fit(new Array(16).fill(true), null).length, 16);
+});

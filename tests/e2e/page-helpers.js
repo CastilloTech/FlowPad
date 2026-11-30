@@ -1,6 +1,14 @@
 // Helpers installed into the page before each scenario (window.E2E). Plain browser JS.
 window.E2E = {
   sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+  /**
+   * Wait until fn() gives something truthy (and return it), checking every 50 ms — for things that
+   * take as long as they take (decoding a beat, writing words from a take). null after `timeout` ms.
+   */
+  async until(fn, timeout = 15000) {
+    for (const end = Date.now() + timeout; Date.now() < end; await E2E.sleep(50)) { const v = fn(); if (v) return v; }
+    return null;
+  },
   bars: () => [...document.querySelectorAll('.blk.bar')],
   /** A bar's steps as text, "·" for a rest. */
   steps: (bar) => [...bar.querySelectorAll('.ct')].map((c) => c.textContent || '·').join(' '),

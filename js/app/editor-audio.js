@@ -712,9 +712,10 @@ function editorAudio(ed) {
   /**
    * Put the words heard during a take onto the steps they were said on. Bars that played
    * empty are filled; anything else goes into new bars at the end — nothing written is overwritten.
-   * Times are seconds from the take's start. Returns { recorded bar: bar number on the sheet }.
+   * (atEnd: always new bars at the end, as Flow mode wants.) Times are seconds from the take's start.
+   * Returns { recorded bar: bar number on the sheet }.
    */
-  async function wordsToSteps(heard, blob, clock, prefix = '') {
+  async function wordsToSteps(heard, blob, clock, prefix = '', { atEnd = false } = {}) {
     if (ed.gone) return null;
     const list = heard.phrases
       .map((p) => { const pcs = sylPieces(p.text.trim()); return { pcs, n: pcs.length, tFirst: p.tFirst, tLast: p.tLast }; })
@@ -748,12 +749,12 @@ function editorAudio(ed) {
     const seq = barLines(f);
     const isEmpty = (ri) => rows[ri].cells.every((c) => !c.trim());
     const trailing = [];
-    if (!clock.drums) for (let i = rows.length - 1; i >= 0; i--) { if (rows[i].type !== 'bar') continue; if (isEmpty(i)) trailing.unshift(i); else break; }
+    if (!clock.drums && !atEnd) for (let i = rows.length - 1; i >= 0; i--) { if (rows[i].type !== 'bar') continue; if (isEmpty(i)) trailing.unshift(i); else break; }
     const firstB = barOf(placed[0].pos), lastB = barOf(placed[placed.length - 1].pos);
     const rowOf = new Map();
     for (let b = firstB; b <= lastB; b++) {
       let ri;
-      if (clock.drums && b < seq.length && isEmpty(seq[b])) ri = seq[b];
+      if (clock.drums && !atEnd && b < seq.length && isEmpty(seq[b])) ri = seq[b];
       else if (trailing.length) ri = trailing.shift();
       else { rows.push(newBarRow()); ri = rows.length - 1; }
       rowOf.set(b, ri);
@@ -807,6 +808,43 @@ function editorAudio(ed) {
       if (hearing) showHeard('');
     }
   };
+
+  /**
+   * Flow mode's Say it: record a take over the beat while speech recognition listens (heard(text,
+   * phrases) gets what it hears, on the audio clock). stop() saves the take and writes its words
+   * onto the steps they were said on, in new bars at the end of the song, and resolves to
+   * { bars: how many, error }. Resolves to null when there's no mic to record with.
+   */
+  async function sayTake(heard) {
+    if (!rec.supported() || recOn) return null;
+    try { await rec.start(() => {}); } catch (e) { return null; }
+    const listening = voice.start(audio.now, heard);
+    return {
+      listening,
+      async stop() {
+        const words = listening ? voice.stop() : null;
+        const clock = { ...audio.timeline(), drums: T.drums, lat: audio.latency() };
+        const r = await rec.stop();
+        const h = words ? await words : { phrases: [], error: 'unsupported' };
+        if (!r || r.duration <= 0.5) return { bars: 0, error: h.error };
+        const timing = {
+          log: clock.log.filter((e) => e.t >= r.t0 - 1 && e.t <= r.t0 + r.duration + 1).map((e) => ({ ...e, t: +(e.t - r.t0).toFixed(4) })),
+          bpm: clock.bpm, drums: clock.drums, lat: clock.lat, first: firstBar,
+        };
+        const all = await db.byIndex('recordings', 'fileId', f.id);
+        const take = {
+          id: FP.uid(), fileId: f.id, name: `Flow take ${all.length + 1}`, blob: r.blob, mime: r.mime, duration: r.duration, created: Date.now(), timing,
+          heard: h.phrases.map((p) => ({ text: p.text, tFirst: p.tFirst - r.t0, tLast: p.tLast - r.t0 })), heardError: h.error,
+        };
+        await db.put('recordings', take);
+        if (S.panel === 'takes') loadTakes();
+        const n0 = rows.length;
+        const bars = await wordsToSteps({ phrases: take.heard, error: take.heardError }, take.blob, take.timing, '', { atEnd: true });
+        if (bars) { take.bars = bars; await db.put('recordings', take); }
+        return { bars: rows.slice(n0).filter((x) => x.type === 'bar').length, error: h.error };
+      },
+    };
+  }
 
   // ----- take playback: the beat you heard plays along, and the grid follows the words -----
   const bufs = new Map(); // take id → decoded audio
@@ -1063,7 +1101,7 @@ function editorAudio(ed) {
     const el = line >= 0 && blkEl(line);
     if (!el) return;
     el.classList.add('now');
-    if (document.activeElement !== inp) {
+    if (document.activeElement !== inp && !document.body.classList.contains('flowing')) {
       const r = el.getBoundingClientRect(), dt = dock.getBoundingClientRect().top, tt = topbar.getBoundingClientRect().bottom;
       if (r.top < tt || r.bottom > dt) window.scrollBy({ top: r.top - (tt + (dt - tt) / 2) + r.height / 2, behavior: 'smooth' });
     }
@@ -1102,6 +1140,7 @@ function editorAudio(ed) {
       return;
     }
     if (counting) counting = false;
+    if (ed.flowTick) ed.flowTick(b, k);
     if (T.drums && S.panel === 'beat') moveHead(b, k);
     if (T.drums) {
       const seq = barLines(f), line = seq.length ? seq[b % seq.length] : -1;
@@ -1329,5 +1368,5 @@ function editorAudio(ed) {
     syncTransport(true);
   };
 
-  return { PBeat, PTakes, syncTransport, updateTransportUI, stopPlayer, finishRec, loadTrack, hearBar, hearSong, tapCadence, hitsFor };
+  return { PBeat, PTakes, syncTransport, updateTransportUI, stopPlayer, finishRec, loadTrack, hearBar, hearSong, tapCadence, hitsFor, sayTake };
 }

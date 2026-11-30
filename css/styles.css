@@ -344,7 +344,10 @@ a.menu-i { color: var(--text); text-decoration: none; }
 /* ---------- the flow sheet: each line is a bar written on its grid ---------- */
 .page.ws { padding-bottom: calc(var(--dock-h, 140px) + 16px); }
 .write-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 2px 0 10px; }
-.write-meta .stat { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; height: 40px; text-decoration: underline dotted color-mix(in srgb, var(--muted) 50%, transparent); text-underline-offset: 4px; }
+.write-meta .stat { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; align-items: flex-start; height: 40px; text-align: left; line-height: 1.25; }
+.write-meta .stat b, .write-meta .stat span { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.write-meta .stat b { font-weight: 600; color: var(--text); text-decoration: underline dotted color-mix(in srgb, var(--muted) 50%, transparent); text-underline-offset: 3px; }
+.write-meta .stat span { font-size: 11px; color: var(--faint); }
 
 /* settings sections */
 .set-sec { margin: 22px 0 2px; font-size: 12px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
@@ -906,3 +909,44 @@ a.menu-i { color: var(--text); text-decoration: none; }
   .sheet-wrap.open .sheet { transform: none; }
   .sheet .grab { display: none; }
 }
+
+/* ---------- Flow mode: write without stopping ---------- */
+.flowm { position: fixed; inset: 0; z-index: 45; /* over the dock, under sheets */ display: flex; flex-direction: column; background: var(--bg); padding: var(--sat, 0px) 0 var(--sab, 0px); }
+.fm-top { display: flex; align-items: center; gap: 8px; min-height: 56px; padding: 0 16px; }
+.fm-bar { font: 600 13px var(--mono); color: var(--faint); white-space: nowrap; }
+.fm-beat { display: flex; gap: 6px; }
+.fm-beat i { width: 6px; height: 6px; border-radius: 50%; background: var(--line); transition: background 0.08s; }
+.fm-beat i.on { background: var(--accent); }
+.fm-beat i.on:first-child { box-shadow: 0 0 0 3px var(--accent-soft); }
+.fm-top .icon-btn { color: var(--muted); }
+/* the line you're writing sits a third of the way down; what you've written drifts up above it */
+.fm-page { flex: 1; overflow-y: auto; padding: 18vh 22px 40vh; overscroll-behavior: contain; }
+.fm-intro { margin: 0 0 18px; font-size: 15px; line-height: 1.5; color: var(--faint); }
+.fm-intro b { color: var(--muted); }
+.fm-l { margin: 0 0 10px; font: 400 20px/1.45 var(--font); color: var(--muted); opacity: 0.75; overflow-wrap: anywhere; }
+.fm-l:nth-last-child(n+4) { opacity: 0.4; }
+.fm-in { display: block; width: 100%; min-height: 34px; margin: 0; padding: 0; border: 0; outline: 0; resize: none; overflow: hidden; background: transparent; color: var(--text); font: 500 22px/1.45 var(--font); caret-color: var(--accent); }
+.fm-rhy { display: flex; flex-wrap: wrap; gap: 8px; min-height: 34px; margin-top: 14px; opacity: 0; pointer-events: none; transition: opacity 0.6s ease; }
+.fm-rhy.show { opacity: 1; pointer-events: auto; }
+.fm-rw { padding: 6px 12px; border-radius: 999px; font-size: 14px; color: var(--muted); background: var(--surface-2); }
+.fm-rw.multi { box-shadow: inset 0 0 0 1px var(--accent-soft); color: var(--text); }
+/* while you flow: no messages, no tips */
+body.flowing .toast, body.flowing .coach { display: none !important; }
+@media (prefers-reduced-motion: reduce) { .fm-rhy { transition: none; } }
+/* the goal: a chip to switch it, a thin line that fills */
+.fm-goal { height: 30px; padding: 0 10px; border-radius: 999px; font: 600 12px var(--font); color: var(--faint); background: transparent; box-shadow: inset 0 0 0 1px var(--line); white-space: nowrap; }
+.fm-goal.met { color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent-soft); }
+.fm-prog { height: 2px; margin: 0 16px; border-radius: 2px; background: var(--line); overflow: hidden; }
+.fm-prog i { display: block; height: 100%; width: 0; background: color-mix(in srgb, var(--accent) 55%, transparent); transition: width 0.6s ease; }
+.fm-prog.met i { background: var(--accent); }
+/* saying it: the mic lit, the words coming in where you'd type */
+#fmsay.on { background: var(--accent); color: var(--accent-ink); }
+.flowm.saying .fm-in { color: var(--muted); caret-color: transparent; }
+.fm-note { margin: 10px 0 0; font-size: 13px; color: var(--faint); }
+/* the harvest: lines to pick */
+.hv { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 14px; }
+.hv-l { display: block; width: 100%; min-height: 0; padding: 10px 12px; border-radius: 12px; text-align: left; background: var(--surface-2); cursor: pointer; box-shadow: inset 0 0 0 1px transparent; }
+.hv-l.on { background: var(--accent-soft); box-shadow: inset 0 0 0 2px var(--accent); }
+.hv-tag { display: inline-block; margin-left: 8px; padding: 1px 6px; border-radius: 6px; font: 700 10px var(--mono); text-transform: uppercase; letter-spacing: 0.04em; color: var(--accent); background: var(--accent-soft); vertical-align: 2px; }
+@media (prefers-reduced-motion: reduce) { .fm-prog i { transition: none; } }
+.harvest .sheet-actions { position: sticky; bottom: 0; margin: 0 -2px; padding: 10px 2px calc(4px + var(--sab)); background: var(--sheet-bg, var(--surface)); }

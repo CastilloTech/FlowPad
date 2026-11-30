@@ -122,6 +122,79 @@ mic bike like strike hype type`.split(/\s+/);
     return { list: offlineRhymes(w, kind), source: 'offline' };
   }
 
+  // ---------- multi-syllable rhymes: the same vowel sounds over two or three syllables ----------
+  // "pen tight" → "then fight", "ten nights", "excite": what makes a multi is the vowels lining up
+  // (EH-AY), with the last syllable rhyming best of all. Candidates are single words with the whole
+  // vowel pattern, or two words — the first carrying the first vowel(s), the second rhyming on the rest.
+
+  /** A word's vowel sounds: from a Datamuse pronunciation when there is one, else our own reading. */
+  function vowelsOf(w, pron) {
+    if (pron) return pron.split(' ').filter((p) => /\d$/.test(p)).map((p) => p.replace(/\d$/, ''));
+    return FP.syl.wordInfo(w).syls.map((s) => s.v);
+  }
+  const pronOf = (r) => ((r.tags || []).find((t) => t.startsWith('pron:')) || '').slice(5).trim();
+  /** How common a word is (uses per million words), from Datamuse's tags; null if not given. */
+  const freqOf = (r) => { const t = (r.tags || []).find((x) => x.startsWith('f:')); return t ? +t.slice(2) : null; };
+
+  /** A word's syllables as { v (vowel), s (stress) }: from a pronunciation if given, else our own reading. */
+  function sylsOf(w, pron) {
+    if (pron) return pron.split(' ').filter((p) => /\d$/.test(p)).map((p) => ({ v: p.slice(0, -1), s: +p.slice(-1) === 1 ? 1 : 0 }));
+    return FP.syl.wordInfo(w).syls;
+  }
+  /** The vowels a multi rhymes on: the last 3 (or 2) syllables of the words, starting on a stressed one. */
+  function tailOf(ws, prons = {}) {
+    const syls = ws.flatMap((w) => sylsOf(w, prons[w]));
+    if (syls.length < 2) return null;
+    for (const L of [3, 2]) if (syls.length >= L && syls[syls.length - L].s === 1) return syls.slice(-L).map((s) => s.v);
+    return syls.slice(-2).map((s) => s.v);
+  }
+
+  async function multis(phrase) {
+    const ws = String(phrase).trim().split(/\s+/).map(FP.syl.clean).filter(Boolean).slice(-3);
+    if (!ws.length) return { list: [], source: 'none' };
+    // how the words you're rhyming on are said: looked up when online, so the vowels are right
+    const prons = {};
+    try { (await Promise.all(ws.map((w) => dm({ sp: w, md: 'r', max: 1 })))).forEach((r, i) => { if (r[0] && r[0].word === ws[i]) prons[ws[i]] = pronOf(r[0]); }); } catch (e) { /* offline */ }
+    const target = tailOf(ws, prons);
+    if (!target || target.some((v) => !v)) return { list: [], source: 'none' };
+    const last = ws[ws.length - 1], first = ws.length > 1 ? ws[ws.length - 2] : null;
+    const cand = new Map(), freq = new Map(); // word → its vowels · how common it is
+    const add = (w, pron, fr) => {
+      if (!good(w) || w.includes(' ') || cand.has(w) || (fr != null && fr < 0.5)) return; // rare words read as typos
+      if (ws.some((x) => w.startsWith(x) && w.length - x.length <= 2)) return; // "pressures" for "pressure"
+      cand.set(w, vowelsOf(w, pron));
+      freq.set(w, fr ?? 20);
+    };
+    let source = 'offline';
+    try {
+      const qs = [{ rel_rhy: last }, { rel_nry: last }, { sl: ws.join(' ') }];
+      if (first) qs.push({ rel_rhy: first }, { rel_nry: first });
+      const res = await Promise.all(qs.map((q) => dm({ ...q, md: 'rf', max: 200 })));
+      res.flat().forEach((r) => add(r.word, pronOf(r), freqOf(r)));
+      source = 'online';
+    } catch (e) { /* offline: the pool and your words */ }
+    const mine = (corpus().toLowerCase().replace(/’/g, "'").match(/[a-z']{2,}/g) || []).map(FP.syl.clean);
+    [...POOL, ...mine].forEach((w) => add(w));
+    ws.forEach((w) => cand.delete(w));
+
+    const same = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+    const withVowels = (vs) => [...cand].filter(([, v]) => same(v, vs)).map(([w]) => w).sort((a, b) => freq.get(b) - freq.get(a)); // common words first
+    const rhymesLast = (w) => keyOf(w) === keyOf(last);
+    const out = [], seen = new Set([ws.join(' ')]);
+    const push = (w) => { if (!seen.has(w)) { seen.add(w); out.push({ word: w, n: target.length, end: rhymesLast(w.split(' ').pop()) }); } };
+    // one word with the whole pattern
+    withVowels(target).forEach(push);
+    // two words: each word that rhymes on the end gets a different word to lead in with
+    for (let m = 1; m < target.length; m++) {
+      const lead = withVowels(target.slice(0, m)).filter((w) => w.length >= 3 && freq.get(w) >= 2), ends = withVowels(target.slice(m)); // a real word to lead in with, not "le" or "n"
+      if (!lead.length) continue;
+      ends.sort((a, b) => rhymesLast(b) - rhymesLast(a)).slice(0, 30).forEach((e, i) => push(`${lead[i % lead.length]} ${e}`));
+    }
+    // the last syllable rhyming too reads best; then one word before two
+    out.sort((a, b) => b.end - a.end || a.word.split(' ').length - b.word.split(' ').length);
+    return { list: out.slice(0, 60).map(({ word, n }) => ({ word, n })), source };
+  }
+
   async function associate(seed) {
     const s = String(seed).trim().toLowerCase();
     if (!s) return { groups: [], source: 'none' };
@@ -147,6 +220,7 @@ mic bike like strike hype type`.split(/\s+/);
 
   FP.words = {
     rhymes,
+    multis,
     associate,
     themes: Object.keys(THEMES),
     setCorpus(fn) { corpus = fn; },
