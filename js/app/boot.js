@@ -28,6 +28,9 @@ async function load() {
   const st = kv.find((x) => x.id === 'settings');
   const fl = kv.find((x) => x.id === 'flows');
   S.flows = fl ? fl.list : [];
+  const rp = kv.find((x) => x.id === 'reps');
+  S.reps = rp && rp.days ? rp : { id: 'reps', days: {}, start: null };
+  S.bars = await db.all('bars');
   if (st) Object.assign(S.settings, st);
   S.projects = projects;
   S.folders = folders;
@@ -43,7 +46,7 @@ async function load() {
   }
 }
 
-syl.setCorpus(() => (S.cur ? `${S.cur.text}\n${S.cur.bank.join(' ')}` : ''));
+syl.setCorpus(() => (S.cur ? `${S.cur.text}\n${S.cur.bank.join(' ')}` : S.searchWords || '')); // out of a song: what a rhyme search compares
 words.setCorpus(() => S.files.map((f) => f.text).join('\n'));
 
 (async function init() {

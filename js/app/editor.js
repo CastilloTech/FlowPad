@@ -152,12 +152,19 @@ function Editor(id) {
   /** rows → f.text (for counts, rhymes, search, export) and per-bar beat placements. */
   function sync() {
     const bars = {};
+    let fresh = 0; // bars that just got their first words: today's reps (the rule of 100)
     f.text = rows.map((row, i) => {
-      if (row.type === 'bar') { if (row.pat) bars[i] = row.pat; return barView(row.cells).text; }
+      if (row.type === 'bar') {
+        if (row.pat) bars[i] = row.pat;
+        const t = barView(row.cells).text;
+        if (!row.c && t) { row.c = 1; fresh++; }
+        return t;
+      }
       return row.type === 'label' ? `[${row.text}]` : '';
     }).join('\n');
     f.beat.bars = bars;
     saveSoon('files', f);
+    countBars(fresh);
   }
 
   /** A word that can carry a rhyme: not a little unstressed word like "the", "in", "a". */
@@ -1132,6 +1139,7 @@ function Editor(id) {
     sheet({
       title: rows[r].text,
       items: [
+        { label: 'Rehearse', icon: 'loop', hint: 'Loop it over the beat, words lit as you go', onClick: () => { let z = r; while (z + 1 < rows.length && rows[z + 1].type !== 'label') z++; rehearse(r + 1, z, rows[r].text); } },
         { label: 'Harvest lines…', icon: 'sparkle', hint: 'Pick the lines that hit, copy them on', onClick: () => { let z = r; while (z + 1 < rows.length && rows[z + 1].type !== 'label') z++; harvestSheet(ed, r + 1, z, rows[r].text); } },
         { label: 'Rename section', icon: 'edit', onClick: async () => { const v = await ask({ title: 'Rename section', value: rows[r].text }); if (v) { rows[r].text = v; commit(); } } },
         { label: 'Remove label', icon: 'trash', danger: true, onClick: () => { rows.splice(r, 1); if (cur && cur.r > r) cur.r--; commit(); } },
@@ -1146,10 +1154,13 @@ function Editor(id) {
       items: [
         { label: 'Rhythm…', icon: 'flow', hint: 'Cadences, triplets, tap one in', onClick: () => rhythmSheet(r) },
         { label: 'Hear this bar', icon: 'play', hint: 'Its words as blips, over the beat', onClick: () => hearBar(r) },
+        { label: 'Rehearse this section', icon: 'loop', hint: 'Loop it, words lit as the beat reaches them', onClick: () => { const [a, z, t] = sectionOf(r); rehearse(a, z, t); } },
         { label: 'Hear all bars', icon: 'play', hint: 'The whole song’s words as blips, from bar 1', onClick: () => hearSong(0) },
         { label: 'Insert bar above', icon: 'plus', onClick: () => { if (cur && cur.r >= r) cur.r++; insertBar(r); activate(r, 0); } },
         { label: 'Insert bar below', icon: 'plus', onClick: () => { if (cur && cur.r > r) cur.r++; insertBar(r + 1); activate(r + 1, 0); } },
         { label: 'Clear bar', icon: 'x', onClick: () => { row.cells = newBarRow().cells; commit(); } },
+        ...(row.cells.some((c) => c.trim()) ? [{ label: 'Move to bar bank', icon: 'bank', hint: 'Out of this song, kept for later', onClick: () => moveToBank(r) }] : []),
+        ...(S.bars.length ? [{ label: 'Insert from bar bank…', icon: 'bank', hint: row.cells.some((c) => c.trim()) ? 'Below this bar' : 'Into this bar', onClick: () => bankPick((b) => insertFromBank(r, b)) }] : []),
         {
           label: 'Delete bar', icon: 'trash', danger: true,
           onClick: () => {
@@ -1162,6 +1173,26 @@ function Editor(id) {
       ],
     });
   };
+
+  /** A bar out of the song and into the bar bank (an only bar is emptied instead). Undo puts it back. */
+  async function moveToBank(r) {
+    const row = rows[r];
+    const b = await bankAdd(row.cells, f);
+    if (ed.gone) return;
+    if (rows.filter((x) => x.type === 'bar').length <= 1) row.cells = newBarRow().cells;
+    else { rows.splice(r, 1); if (cur && cur.r === r) cur = null; else if (cur && cur.r > r) cur.r--; if (nowLine > r) nowLine--; }
+    commit();
+    sound('remove');
+    toast('Moved to the bar bank', { label: 'Undo', fn: () => { undo(); bankRemove(b.id); } });
+  }
+  /** A banked bar into the song: into bar r if it's empty, otherwise just below it. It stays in the bank. */
+  function insertFromBank(r, b) {
+    if (!b || ed.gone) return;
+    if (!rows[r].cells.some((c) => c.trim())) rows[r] = bankRow(b);
+    else { rows.splice(r + 1, 0, bankRow(b)); if (cur && cur.r > r) cur.r++; if (nowLine > r) nowLine++; }
+    commit();
+    toast('Bar added from the bank', { label: 'Undo', fn: undo });
+  }
 
   /** What a bar's header chip means — each with what to do about it. */
   VA['bar-info'] = (el) => {
@@ -1220,6 +1251,22 @@ function Editor(id) {
    * in, the cadence library (with a ▶ to hear each), spreading or packing the words, a guide to
    * write into, and saving this bar's rhythm. For this bar, or its whole section.
    */
+  /** Row i's place among the song's bars (0 = bar 1): where it sits in an imported beat. */
+  const ord = (i) => rows.slice(0, i + 1).filter((x) => x.type === 'bar').length - 1;
+  /**
+   * A line fitted onto a bar's drums: its stressed syllables on the kicks and snares (or the beats).
+   * n: the bar's place in the song (for an imported beat's drums); st: its drum pattern's steps.
+   */
+  function fitText(text, n, st) {
+    if (SH.sylPieces(text).length > 16) return spreadCells(text, 'pack', 16); // too many to fit: one a step
+    const packed = spreadCells(text, 'pack', 16), v = barView(packed);
+    const stress = packed.map((c, k) => (c.trim() ? v.cls[k] === 's1' : null)).filter((x) => x !== null);
+    const d = f.track && !f.track.drums ? hitsFor(n) : st;
+    const drums = d && new Set(range(16).filter((x) => ['kick', 'snare', 'clap'].some((t) => d[t] && d[t][x])));
+    const steps = FP.cadence.fit(stress, drums);
+    return steps ? SH.applyFlow(text, steps, 16) : packed;
+  }
+  const fitCells = (text, i) => fitText(text, ord(i), barSteps(f, i));
   function rhythmSheet(r) {
     const SPREAD = [
       { name: 'Spread evenly', mode: 'even', note: 'Across the whole bar' },
@@ -1227,18 +1274,7 @@ function Editor(id) {
       { name: 'Fit to the beat', mode: 'fit', note: 'Stressed syllables on the kicks and snares' },
     ];
     // an imported beat: rhythms from its own drums in this bar (and, over a section, in each bar)
-    const ord = (i) => rows.slice(0, i + 1).filter((x) => x.type === 'bar').length - 1;
     const beatSteps = (i, pick) => { const h = hitsFor(ord(i)); return h ? range(16).filter((x) => pick.some((t) => h[t][x])) : []; };
-    /** A line fitted onto bar i's drums: its stressed syllables on the kicks and snares (or the beats). */
-    const fitCells = (text, i) => {
-      if (SH.sylPieces(text).length > 16) return spreadCells(text, 'pack', 16); // too many to fit: one a step
-      const packed = spreadCells(text, 'pack', 16), v = barView(packed);
-      const stress = packed.map((c, k) => (c.trim() ? v.cls[k] === 's1' : null)).filter((x) => x !== null);
-      const st = f.track && !f.track.drums ? hitsFor(ord(i)) : barSteps(f, i);
-      const drums = st && new Set(range(16).filter((x) => ['kick', 'snare', 'clap'].some((t) => st[t] && st[t][x])));
-      const steps = FP.cadence.fit(stress, drums);
-      return steps ? SH.applyFlow(text, steps, 16) : packed;
-    };
     const seen = new Set();
     const BEAT = !f.track ? [] : [
       { name: 'On the kicks', pick: ['kick'] },
@@ -1586,9 +1622,11 @@ function Editor(id) {
     get nowLine() { return nowLine; }, set nowLine(v) { nowLine = v; },
     get nowStep() { return nowStep; }, set nowStep(v) { nowStep = v; },
     get nowCell() { return nowCell; }, set nowCell(v) { nowCell = v; },
-    undo: () => undo(), saveFlow: (r) => saveFlow(r), flowDots: (s0, n) => flowDots(s0, n), activate: (r, k) => activate(r, k),
+    undo: () => undo(), fitCells: (text, i) => fitCells(text, i), fitText: (text, n, st) => fitText(text, n, st), saveFlow: (r) => saveFlow(r), flowDots: (s0, n) => flowDots(s0, n), activate: (r, k) => activate(r, k),
   };
-  const { PBeat, PTakes, syncTransport, updateTransportUI, stopPlayer, finishRec, loadTrack, hearBar, hearSong, tapCadence, hitsFor: beatHits, sayTake } = editorAudio(ed);
+  const { PBeat, PTakes, syncTransport, updateTransportUI, stopPlayer, finishRec, loadTrack, hearBar, hearSong, tapCadence, hitsFor: beatHits, sayTake, rehearse } = editorAudio(ed);
+  /** Row r's section: from its label (or the top) to the next label. */
+  const sectionOf = (r) => { let a = r, z = r; while (a > 0 && rows[a - 1].type !== 'label') a--; while (z + 1 < rows.length && rows[z + 1].type !== 'label') z++; return [a, z, a > 0 ? rows[a - 1].text : f.title]; };
   hitsFor = beatHits;
 
   // ----- Flow mode: write without stopping (js/app/flow.js) -----
@@ -1658,7 +1696,7 @@ function Editor(id) {
   VA.apin = (el) => { el.classList.toggle('pinned', toggleBank(el.dataset.w)); renderBank(); };
 
 
-  E = { f, spb: 4, syncTransport, updateTransportUI, hearSong };
+  E = { f, spb: 4, syncTransport, updateTransportUI, hearSong, rehearse: () => rehearse(0, rows.length - 1, f.title) };
   // new pronunciations repaint the sheet — but not mid-drag, which would pull the steps out from under it
   S.lex = () => { if (drag.on) drag.lexLater = true; else paintAll(); };
   loadTrack();
@@ -1667,6 +1705,12 @@ function Editor(id) {
   onLeave(() => {
     ed.gone = true;
     if (flow) flow.close();
+    // for Continue on the home screen: this song, at the bar you were on (or its last bar)
+    if (file(f.id)) {
+      const lastBar = rows.reduce((a, x, i) => (x.type === 'bar' ? i : a), null);
+      S.settings.lastSong = { id: f.id, r: cur && rows[cur.r] ? cur.r : lastBar };
+      saveSettings();
+    }
     if (versionKey(f) !== openedAs) snapshot(f, 'Edited'); // the song as this session left it
     onScreen.disconnect();
     dragEnd(false);
@@ -1702,6 +1746,18 @@ function Editor(id) {
     updateStrip(true);
     updateTransportUI();
     if (S.flowNext) { S.flowNext = false; VA.flow(); } // Freewrite from the home screen
+    // from search: straight to the line, lit for a moment
+    const j = S.jump;
+    S.jump = null;
+    if (j && j.id === f.id && rows[j.r]) {
+      setTimeout(() => {
+        const b = blkEl(j.r);
+        if (!b || ed.gone) return;
+        b.scrollIntoView({ block: 'center' });
+        b.classList.add('found');
+        setTimeout(() => b.classList.remove('found'), 1800);
+      }, 80);
+    }
   };
   // a long song: the screen comes up at once with placeholder bars, and fills in on the next frame
   if (rows.length > 60) {

@@ -43,6 +43,7 @@ async function restoreVersion(f, v) {
   await snapshot(f, 'Before restoring');
   Object.assign(f, JSON.parse(JSON.stringify({ text: v.text, sheet: v.sheet, beat: v.beat, bpm: v.bpm, swing: v.swing, target: v.target, track: v.track })));
   if (!f.track) delete f.track;
+  markWritten(f.sheet); // its bars were counted when they were written
   await saveNow('files', f);
   toast(`Restored the version from ${when(v.created)}`);
   rerender();
@@ -51,6 +52,7 @@ async function restoreVersion(f, v) {
 /** A version as a song of its own, next to the original. */
 async function copyVersion(f, v) {
   const copy = normFile(JSON.parse(JSON.stringify({ ...f, ...versionData(v), id: FP.uid(), title: `${f.title} (${when(v.created)})`, created: Date.now() })));
+  markWritten(copy.sheet);
   S.files.push(copy);
   await saveNow('files', copy);
   toast('Copied as a new song');

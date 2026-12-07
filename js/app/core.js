@@ -55,6 +55,9 @@ const S = {
   settings: { id: 'settings', theme: 'dark', online: true, bpm: 90, timeSig: '4/4', accent: true, recBeat: true, recWords: true, recClick: false, beatClick: false },
   cur: null, caret: {}, cell: {}, panel: null, stripMode: 'rhymes', assoc: {}, lex: null,
   flows: [], // saved bar rhythms (kv 'flows')
+  bars: [], // the bar bank (store 'bars')
+  reps: { id: 'reps', days: {}, start: null }, // bars written per day, for the rule of 100 (kv 'reps')
+  jump: null, // { id, r }: open that song at that line (from search)
 };
 
 const view = $('#view'), topbar = $('#topbar'), dock = $('#dock');
@@ -96,6 +99,10 @@ function firstLine(f) {
   const l = (f.text || '').split('\n').find(isBar);
   return l ? l.trim() : '';
 }
+/** Bars that already have words count as written: they're never counted again (copies, restores, old songs). */
+function markWritten(rows) {
+  for (const r of rows) if (r.type === 'bar' && !r.c && r.cells.some((c) => c.trim())) r.c = 1;
+}
 function normFile(f) {
   f.beat = f.beat || { def: 'p-boombap', bars: {} };
   f.beat.bars = f.beat.bars || {};
@@ -105,6 +112,7 @@ function normFile(f) {
   f.text = f.text || '';
   f.title = f.title || 'Untitled';
   if (!Array.isArray(f.sheet)) f.sheet = textToSheet(f.text, f.beat.bars);
+  if (!f.cnt) { markWritten(f.sheet); f.cnt = 1; }
   return f;
 }
 function barSteps(f, line) {
@@ -187,7 +195,10 @@ function applyTheme() {
   d.theme = t;
   d.accent = S.settings.accentColor || 'blue';
   if (S.settings.contrast) d.contrast = 'high'; else delete d.contrast;
-  $('meta[name="theme-color"]').content = t === 'light' ? (S.settings.contrast ? '#ffffff' : '#f5f8fd') : (S.settings.contrast ? '#000000' : '#05070b');
+  // a style is a whole look over the theme: Occult is its own dark palette, type and ornaments
+  const occult = S.settings.style === 'occult';
+  if (occult) d.style = 'occult'; else delete d.style;
+  $('meta[name="theme-color"]').content = occult ? '#07050a' : t === 'light' ? (S.settings.contrast ? '#ffffff' : '#f5f8fd') : (S.settings.contrast ? '#000000' : '#05070b');
 }
 if (mq.addEventListener) mq.addEventListener('change', applyTheme);
 
@@ -440,11 +451,12 @@ function route(keepScroll) {
   $$('.coach').forEach((c) => c.remove());
   if (k === 'p') Project(id);
   else if (k === 'f') Folder(id);
+  else if (k === 'b') BarBank();
   else if (k === 'e') Editor(id);
   else Home();
   window.scrollTo(0, keepScroll ? y : 0);
   // slide in from the side you're heading: deeper (home → project → song) from the right
-  const depth = { p: 1, f: 2, e: 3 }[k] || 0;
+  const depth = { p: 1, b: 1, f: 2, e: 3 }[k] || 0;
   if (!keepScroll && !calm() && depth !== lastDepth) {
     view.classList.remove('in-fwd', 'in-back');
     void view.offsetWidth;
@@ -474,7 +486,7 @@ function snippet(f, q) {
 }
 function fileRow(f, { path = false, q = '' } = {}) {
   const sub = q ? snippet(f, q) : esc(path ? `${pathOf(f)} · ${ago(f.updated)}` : `${firstLine(f) || 'Empty'} · ${ago(f.updated)}`);
-  return `<li class="row" data-go="#/e/${f.id}"><span class="row-ic accent">${icon('file')}</span><div class="row-main"><div class="row-t">${esc(f.title)}</div><div class="row-s">${sub}</div></div><button class="icon-btn" data-a="more-file" data-id="${f.id}" aria-label="Options for ${esc(f.title)}">${icon('more')}</button></li>`;
+  return `<li class="row" data-go="#/e/${f.id}"><span class="row-ic accent">${icon('file')}</span><div class="row-main"><div class="row-t">${esc(f.title)} ${statusPill(f)}</div><div class="row-s">${sub}</div></div><button class="icon-btn" data-a="more-file" data-id="${f.id}" aria-label="Options for ${esc(f.title)}">${icon('more')}</button></li>`;
 }
 function folderRow(fo) {
   const n = S.files.filter((f) => f.folderId === fo.id).length;
@@ -511,13 +523,7 @@ async function newFile(pid, fid = null) {
   setTimeout(() => { const c = $('#lines .cell'); if (c) c.click(); }, 50);
 }
 async function quickFile() {
-  let p = S.projects.find((x) => x.name === 'Scratchpad');
-  if (!p) {
-    p = { id: FP.uid(), name: 'Scratchpad', created: Date.now(), updated: Date.now() };
-    S.projects.push(p);
-    await db.put('projects', p);
-  }
-  newFile(p.id);
+  newFile((await scratchProject()).id);
 }
 async function deleteFile(f) {
   S.files = S.files.filter((x) => x !== f);
@@ -587,6 +593,7 @@ function fileMenu(f, inEditor) {
     title: f.title,
     items: [
       { label: 'Rename', icon: 'edit', onClick: () => renameFile(f) },
+      { label: `Status: ${STATUSES.find((x) => x[0] === statusOf(f))[1]}`, icon: 'check', hint: 'Idea → Draft → Done', onClick: () => statusSheet(f) },
       { label: 'Move to…', icon: 'move', onClick: () => moveFile(f) },
       { label: 'Duplicate', icon: 'copy', onClick: async () => {
         const copy = normFile(JSON.parse(JSON.stringify({ ...f, id: FP.uid(), title: `${f.title} copy`, created: Date.now() })));
@@ -596,6 +603,7 @@ function fileMenu(f, inEditor) {
         if (!inEditor) rerender();
       } },
       ...(inEditor && E ? [{ label: 'Hear all bars', icon: 'play', hint: 'Every bar’s words as blips, over the beat', onClick: () => E.hearSong(0) }] : []),
+      ...(inEditor && E ? [{ label: 'Rehearse the song', icon: 'loop', hint: 'Loop it over the beat, words lit as you go', onClick: () => E.rehearse() }] : []),
       { label: 'Versions…', icon: 'loop', hint: 'Look back, restore', onClick: () => versionsSheet(f) },
       { label: 'Share & export…', icon: 'share', hint: 'Copy, PDF, .txt', onClick: () => shareMenu(f) },
       {
@@ -720,7 +728,7 @@ async function protectStorage() {
     persisted = (await navigator.storage.persisted()) || (await navigator.storage.persist());
   } catch (e) { /* not supported */ }
 }
-const backupData = () => ({ app: 'FlowPad', version: 1, exported: new Date().toISOString(), projects: S.projects, folders: S.folders, files: S.files, patterns: S.patterns });
+const backupData = () => ({ app: 'FlowPad', version: 1, exported: new Date().toISOString(), projects: S.projects, folders: S.folders, files: S.files, patterns: S.patterns, bars: S.bars, reps: S.reps });
 const backupDay = () => new Date().toISOString().slice(0, 10);
 function backedUp() {
   S.settings.lastBackup = Date.now();
@@ -765,8 +773,8 @@ async function backupSheet(after) {
   sheet({
     title: 'Back up',
     items: [
-      { label: 'Everything', icon: 'download', hint: `Songs, patterns${what ? `, ${what}` : ''} · .zip · ${mb(size)}`, onClick: async () => { try { await exportFull(); } catch (e) { toast('Couldn’t pack the backup — try Lyrics only'); } if (after) after(); } },
-      { label: 'Lyrics only', icon: 'file', hint: 'Songs, folders and patterns · small .json', onClick: () => { exportBackup(); if (after) after(); } },
+      { label: 'Everything', icon: 'download', hint: `Songs, bar bank, patterns${what ? `, ${what}` : ''} · .zip · ${mb(size)}`, onClick: async () => { try { await exportFull(); } catch (e) { toast('Couldn’t pack the backup — try Lyrics only'); } if (after) after(); } },
+      { label: 'Lyrics only', icon: 'file', hint: 'Songs, folders, bar bank and patterns · small .json', onClick: () => { exportBackup(); if (after) after(); } },
     ],
   });
 }
@@ -785,7 +793,14 @@ async function restoreBackup(fl) {
   }
   const n = (data.files || []).length, audio = files ? (data.beats || []).length + (data.recordings || []).length : 0;
   if (!(await confirmBox({ title: 'Restore this backup?', message: `${plural(n, 'song')}${audio ? ` and ${(audio === 1 ? '1 beat or take' : `${audio} beats and takes`)}` : ''} will be added. Songs that are already here are updated to the backup.`, ok: 'Restore' }))) return false;
-  for (const s of ['projects', 'folders', 'files', 'patterns']) for (const o of data[s] || []) await db.put(s, o);
+  for (const s of ['projects', 'folders', 'files', 'patterns', 'bars']) for (const o of data[s] || []) await db.put(s, o);
+  if (data.reps && data.reps.days) {
+    // bars written per day: the higher count of the two for each day, the earlier start
+    const days = { ...S.reps.days };
+    for (const [k, n] of Object.entries(data.reps.days)) days[k] = Math.max(days[k] || 0, n);
+    const start = [S.reps.start, data.reps.start].filter(Boolean).sort()[0] || null;
+    await db.put('kv', { id: 'reps', days, start });
+  }
   if (files) {
     for (const [store, list] of [['beats', data.beats], ['recordings', data.recordings]]) {
       for (const m of list || []) {
@@ -807,7 +822,7 @@ window.addEventListener('beforeinstallprompt', (e) => {
   installEvt = e;
   // show the offer if we're on the home screen and not in the middle of a search
   const q = document.querySelector('#q');
-  if ((location.hash === '' || location.hash === '#/') && !document.querySelector('.notice') && !(q && q.value)) rerender();
+  if ((location.hash === '' || location.hash === '#/') && !document.querySelector('.notice:not(.recap)') && !(q && q.value)) rerender();
 });
 window.addEventListener('appinstalled', () => { installEvt = null; S.settings.installed = true; saveSettings(); toast('FlowPad is on your home screen'); });
 const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;

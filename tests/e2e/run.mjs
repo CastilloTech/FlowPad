@@ -1,13 +1,13 @@
 // Runs the end-to-end scenarios in a headless browser: npm run e2e [-- name filter]
 // A scenario that fails gets one more try in a fresh browser; passing then is reported as "on retry",
 // with the first failure shown, so a slow moment on a busy machine does not block a publish but stays
-// visible. E2E_NO_RETRY=1 turns that off.
+// visible. E2E_NO_RETRY=1 turns that off. E2E_JOBS=n runs n non-audio scenarios at once (default 4).
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { launch, findBrowser } from './driver.mjs';
+import { launch, findBrowser, sweepProfiles } from './driver.mjs';
 import scenarios from './scenarios.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url)), root = join(here, '..', '..');
@@ -53,7 +53,7 @@ async function runOnce(sc) {
 const firstLines = (e, n) => String(e.stack || e).split('\n').slice(0, n).map((l) => `    ${l}`).join('\n');
 
 let failed = 0, skipped = 0, passed = 0, retried = 0;
-for (const sc of scenarios.filter((s) => s.name.includes(filter))) {
+async function runScenario(sc) {
   const t0 = Date.now();
   let first = null;
   for (let attempt = 1; attempt <= 2; attempt++) {
@@ -69,9 +69,19 @@ for (const sc of scenarios.filter((s) => s.name.includes(filter))) {
       if (attempt === 1 && !process.env.E2E_NO_RETRY) { first = e; continue; } // a slow moment on a busy machine: once more, fresh
       failed++;
       console.log(`✗ FAIL  ${sc.name}\n${firstLines(e, 12)}`);
+      break; // with retries off, one failure is the answer
     }
   }
 }
+// Scenarios without audio run several at once, each in its own browser (E2E_JOBS, default 4).
+// Audio ones then run one at a time: they measure timing in milliseconds, and a shared CPU skews it.
+const all = scenarios.filter((s) => s.name.includes(filter));
+const jobs = Math.max(1, +process.env.E2E_JOBS || 4);
+const queue = all.filter((s) => !s.audio);
+await Promise.all(Array.from({ length: Math.min(jobs, queue.length) }, async () => { while (queue.length) await runScenario(queue.shift()); }));
+for (const sc of all.filter((s) => s.audio)) await runScenario(sc);
 server.kill();
+await sleep(1500); // every browser of this run has closed: what was still locked when each one did can go now
+sweepProfiles(0);
 console.log(`\n${passed} passed${retried ? ` (${retried} on retry)` : ''}, ${failed} failed, ${skipped} skipped`);
 process.exit(failed ? 1 : 0);

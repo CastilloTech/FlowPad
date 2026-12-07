@@ -539,7 +539,11 @@
     rhymeKey,
     vowelKey,
     heurCount,
+    /** The rhyme key from spelling alone — to compare two words when only one has its dictionary sound yet. */
+    offlineKey: (word) => { const w = clean(word).replace(/'/g, ''); return w ? 'H:' + heurKey(w) : ''; },
     setCorpus(fn) { corpus = fn; },
+    /** Ask the online dictionary for these words (e.g. the ones a search compares). They must be in the corpus when the batch goes. */
+    lookup(ws) { for (const w of ws) { const c = clean(w).replace(/'/g, ''); if (c && !lexStress(c)) want(c); } },
     clearLexicon() { lex = {}; infoCache.clear(); keyCache.clear(); try { localStorage.removeItem(LEX_KEY); } catch (e) { /* ignore */ } },
     lexiconSize: () => Object.keys(lex).length,
   };

@@ -632,12 +632,13 @@ function editorAudio(ed) {
     if (rw) rw.addEventListener('change', () => { S.settings.recWords = rw.checked; saveSettings(); });
   };
   async function loadTakes() {
-    takes = (await db.byIndex('recordings', 'fileId', f.id)).sort((a, b) => b.created - a.created);
+    // the best take (starred) first, then the newest
+    takes = (await db.byIndex('recordings', 'fileId', f.id)).sort((a, b) => (b.id === f.bestTake) - (a.id === f.bestTake) || b.created - a.created);
     const ul = $('#takes');
     if (!ul) return;
     $('#tc').textContent = takes.length || '';
     ul.innerHTML = takes.length
-      ? takes.map((t) => `<li class="take" data-id="${t.id}"><button class="play" data-a="tplay" data-id="${t.id}" aria-label="Play ${esc(t.name)}">${icon(playingId === t.id ? 'pause' : 'play')}</button><div class="row-main"><div class="row-t">${esc(t.name)}</div><div class="take-bar"><div></div></div><div class="row-s">${fmtDur(t.duration)} · ${ago(t.created)}</div></div><button class="icon-btn muted" data-a="tmore" data-id="${t.id}" aria-label="Options for ${esc(t.name)}">${icon('more')}</button></li>`).join('')
+      ? takes.map((t) => `<li class="take" data-id="${t.id}"><button class="play" data-a="tplay" data-id="${t.id}" aria-label="Play ${esc(t.name)}">${icon(playingId === t.id ? 'pause' : 'play')}</button><div class="row-main"><div class="row-t">${esc(t.name)}${t.id === f.bestTake ? ' <span class="best">★ Best</span>' : ''}</div><div class="take-bar"><div></div></div><div class="row-s">${fmtDur(t.duration)} · ${ago(t.created)}</div></div><button class="icon-btn muted" data-a="tmore" data-id="${t.id}" aria-label="Options for ${esc(t.name)}">${icon('more')}</button></li>`).join('')
       : `<li class="takes-empty">${icon('mic')}<div><b>No takes yet</b><span>Press <b>Rec</b> below — the beat starts with you, and your words can land on the steps.</span></div></li>`;
   }
 
@@ -1072,6 +1073,7 @@ function editorAudio(ed) {
     const name = `${f.title} - ${t.name}.${ext}`;
     const items = [
       ...(t.heard && t.heard.length ? [{ label: 'Write its words into the steps', icon: 'pen', hint: 'Again, into empty or new bars', onClick: async () => { toast('Writing the words into the steps…'); await writeTake(t); } }] : []),
+      { label: f.bestTake === t.id ? 'Unmark best take' : 'Mark as best take', icon: 'check', hint: f.bestTake === t.id ? '' : 'Starred and first in the list', onClick: () => { f.bestTake = f.bestTake === t.id ? null : t.id; saveSoon('files', f); loadTakes(); toast(f.bestTake ? `“${t.name}” is the best take` : 'Best take cleared'); } },
       { label: 'Rename', icon: 'edit', onClick: async () => { const v = await ask({ title: 'Rename take', value: t.name }); if (v) { t.name = v; await db.put('recordings', t); loadTakes(); } } },
       { label: 'Download', icon: 'download', onClick: () => download(name, t.blob) },
       ...(t.timing && t.timing.drums && t.timing.log.length ? [{ label: 'Export with the beat', icon: 'upload', hint: 'One audio file to send', onClick: () => exportMix(t) }] : []),
@@ -1324,6 +1326,84 @@ function editorAudio(ed) {
     audio.play({ ...cfg, countIn });
     showSel();
   }
+  /**
+   * Rehearse: rows a..z looped over the beat, their words big on the screen and lit as the beat
+   * reaches them (karaoke), so you learn the cadence before you record. Words as blips is optional;
+   * mostly you rap along. Returns { close }.
+   */
+  function rehearse(a, z, title) {
+    const seq = barLines(f);
+    const i0 = seq.findIndex((r) => r >= a);
+    let i1 = -1;
+    seq.forEach((r, i) => { if (r <= z) i1 = i; });
+    if (i0 < 0 || i1 < i0) { toast('No bars here to rehearse'); return null; }
+    finishRec();
+    stopPlayer();
+    T.drums = T.click = false;
+    audio.stop();
+    updateTransportUI();
+    const el = document.createElement('div');
+    el.className = 'rehm';
+    el.setAttribute('role', 'dialog');
+    el.setAttribute('aria-label', 'Rehearse');
+    const line = (r) => rows[r].cells.map((c, k) => (c.trim() ? `<span data-k="${k}">${esc(c.trim().replace(/-$/, ''))}</span>${/-$/.test(c.trim()) ? '' : ' '}` : '')).join('');
+    el.innerHTML = `<div class="fm-top"><span class="rh-t">${esc(title || 'Rehearse')}</span><span class="grow"></span>
+        <button class="fm-goal" id="rhblip" aria-pressed="${!!S.settings.rehearseBlips}">${S.settings.rehearseBlips ? 'Blips on' : 'Blips off'}</button>
+        <button class="btn" id="rhdone">Done</button></div>
+      <div class="rh-page" id="rhpage">${seq.slice(i0, i1 + 1).map((r, i) => `<p class="rh-l" data-r="${r}"><span class="fm-n">${i + 1}</span><span class="rh-w">${line(r) || '<i>(rest)</i>'}</span></p>`).join('')}</div>
+      <p class="rh-hint">Looping ${plural(i1 - i0 + 1, 'bar')} · rap along as the words light up</p>`;
+    document.body.appendChild(el);
+    document.body.classList.add('flowing');
+    let cur = null, closed = false;
+    const light = (b, k) => {
+      if (closed || b < i0) return;
+      const r = seq[b % seq.length], R = rows[r];
+      if (!R) return;
+      const p = el.querySelector(`.rh-l[data-r="${r}"]`);
+      if (p !== cur) {
+        if (cur) { cur.classList.remove('now'); cur.querySelectorAll('span[data-k]').forEach((x) => x.classList.remove('sung', 'on')); }
+        cur = p;
+        if (p) { p.classList.add('now'); p.scrollIntoView({ block: 'center', behavior: calm() ? 'auto' : 'smooth' }); }
+      }
+      if (!p) return;
+      const at = Math.floor((k * R.cells.length) / 16);
+      p.querySelectorAll('span[data-k]').forEach((x) => { const kk = +x.dataset.k; x.classList.toggle('sung', kk < at); x.classList.toggle('on', kk === at); });
+    };
+    const start = () => {
+      const cfg = transportCfg(true, { from: i0, loop: { from: i0, to: i1 + 1 } });
+      audio.play({
+        ...cfg,
+        click: !cfg.getBar && !cfg.beat, // no drums and no beat: a click keeps the time
+        words: S.settings.rehearseBlips ? (b, t, barDur) => blipsFor(seq[b % seq.length], t, barDur) : null,
+        onStep: light,
+        onStop: () => {},
+      });
+    };
+    start();
+    const wake = navigator.wakeLock ? navigator.wakeLock.request('screen').catch(() => null) : Promise.resolve(null);
+    function close() {
+      if (closed) return;
+      closed = true;
+      audio.stop();
+      wake.then((l) => l && l.release().catch(() => {}));
+      document.body.classList.remove('flowing');
+      el.remove();
+      clearNow();
+      updateTransportUI();
+    }
+    el.querySelector('#rhdone').addEventListener('click', close);
+    el.querySelector('#rhblip').addEventListener('click', (e) => {
+      S.settings.rehearseBlips = !S.settings.rehearseBlips;
+      saveSettings();
+      e.currentTarget.textContent = S.settings.rehearseBlips ? 'Blips on' : 'Blips off';
+      e.currentTarget.setAttribute('aria-pressed', String(!!S.settings.rehearseBlips));
+      audio.stop();
+      start();
+    });
+    onLeave(close);
+    return { close };
+  }
+
   /** Apply T to the audio engine. restart = the bar structure changed. */
   function syncTransport(restart, countIn) {
     if (audio.state().kind === 'take') stopPlayer();
@@ -1368,5 +1448,5 @@ function editorAudio(ed) {
     syncTransport(true);
   };
 
-  return { PBeat, PTakes, syncTransport, updateTransportUI, stopPlayer, finishRec, loadTrack, hearBar, hearSong, tapCadence, hitsFor, sayTake };
+  return { PBeat, PTakes, syncTransport, updateTransportUI, stopPlayer, finishRec, loadTrack, hearBar, hearSong, tapCadence, hitsFor, sayTake, rehearse };
 }

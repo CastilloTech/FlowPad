@@ -3,8 +3,8 @@
   'use strict';
   const FP = (window.FP = window.FP || {});
   const NAME = 'flowpad';
-  const VERSION = 3; // 2: beats (imported audio loops) · 3: versions (song snapshots)
-  const STORES = ['projects', 'folders', 'files', 'patterns', 'recordings', 'kv', 'beats', 'versions'];
+  const VERSION = 4; // 2: beats (imported audio loops) · 3: versions (song snapshots) · 4: bars (the bar bank)
+  const STORES = ['projects', 'folders', 'files', 'patterns', 'recordings', 'kv', 'beats', 'versions', 'bars'];
   let opening = null;
 
   function open() {

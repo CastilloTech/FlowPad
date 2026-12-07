@@ -13,6 +13,7 @@
   --accent-ink: #020814;
   --accent-soft: color-mix(in srgb, var(--accent) 15%, transparent);
   --danger: #ff6b6b;
+  --warm: #ffb547; /* almost there */
   --rec: #ff453a;
   --r0: #ffb86b; --r1: #b3f36b; --r2: #ff7ab6; --r3: #b69bff; --r4: #6be3d8; --r5: #ffe26b;
   --shadow: 0 12px 40px rgba(0, 0, 0, 0.6);
@@ -37,6 +38,7 @@
   --faint: #a5b0c2;
   --accent: #1463d8;
   --accent-ink: #ffffff;
+  --warm: #a65f00;
   --accent-soft: color-mix(in srgb, var(--accent) 10%, transparent);
   --r0: #c06400; --r1: #4f7f00; --r2: #c2185b; --r3: #6a4fd1; --r4: #0f8a7a; --r5: #917300;
   --shadow: 0 12px 40px rgba(0, 0, 0, 0.12);
@@ -923,9 +925,17 @@ a.menu-i { color: var(--text); text-decoration: none; }
 .fm-page { flex: 1; overflow-y: auto; padding: 18vh 22px 40vh; overscroll-behavior: contain; }
 .fm-intro { margin: 0 0 18px; font-size: 15px; line-height: 1.5; color: var(--faint); }
 .fm-intro b { color: var(--muted); }
-.fm-l { margin: 0 0 10px; font: 400 20px/1.45 var(--font); color: var(--muted); opacity: 0.75; overflow-wrap: anywhere; }
+.fm-l { display: flex; gap: 12px; margin: 0 0 10px; padding: 0 16px; font: 400 20px/1.45 var(--font); color: var(--muted); opacity: 0.75; overflow-wrap: anywhere; }
 .fm-l:nth-last-child(n+4) { opacity: 0.4; }
-.fm-in { display: block; width: 100%; min-height: 34px; margin: 0; padding: 0; border: 0; outline: 0; resize: none; overflow: hidden; background: transparent; color: var(--text); font: 500 22px/1.45 var(--font); caret-color: var(--accent); }
+.fm-t { flex: 1; min-width: 0; }
+/* bar numbers: the lines you've written, and the one you're on */
+.fm-n { flex: none; min-width: 2ch; padding-top: 0.3em; text-align: right; font: 600 13px/1.45 var(--mono); color: var(--faint); }
+/* where to type: a box with the bar's number, lit while it has the keyboard */
+.fm-cur { display: flex; gap: 12px; padding: 12px 16px; border-radius: 16px; background: var(--surface); box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 35%, transparent); transition: box-shadow 0.15s; }
+.fm-cur:focus-within { box-shadow: inset 0 0 0 2px var(--accent), 0 0 0 4px var(--accent-soft); }
+.fm-cur .fm-n { color: var(--accent); padding-top: 0.45em; }
+.fm-in { display: block; flex: 1; min-width: 0; width: 100%; min-height: 34px; margin: 0; padding: 0; border: 0; outline: 0; resize: none; overflow: hidden; background: transparent; color: var(--text); font: 500 22px/1.45 var(--font); caret-color: var(--accent); }
+.fm-in::placeholder { color: var(--faint); font-weight: 400; }
 .fm-rhy { display: flex; flex-wrap: wrap; gap: 8px; min-height: 34px; margin-top: 14px; opacity: 0; pointer-events: none; transition: opacity 0.6s ease; }
 .fm-rhy.show { opacity: 1; pointer-events: auto; }
 .fm-rw { padding: 6px 12px; border-radius: 999px; font-size: 14px; color: var(--muted); background: var(--surface-2); }
@@ -949,4 +959,211 @@ body.flowing .toast, body.flowing .coach { display: none !important; }
 .hv-l.on { background: var(--accent-soft); box-shadow: inset 0 0 0 2px var(--accent); }
 .hv-tag { display: inline-block; margin-left: 8px; padding: 1px 6px; border-radius: 6px; font: 700 10px var(--mono); text-transform: uppercase; letter-spacing: 0.04em; color: var(--accent); background: var(--accent-soft); vertical-align: 2px; }
 @media (prefers-reduced-motion: reduce) { .fm-prog i { transition: none; } }
-.harvest .sheet-actions { position: sticky; bottom: 0; margin: 0 -2px; padding: 10px 2px calc(4px + var(--sab)); background: var(--sheet-bg, var(--surface)); }
+.harvest .hv-foot { position: sticky; bottom: 0; margin: 0 -2px; padding: 8px 2px calc(4px + var(--sab)); background: var(--sheet-bg, var(--surface)); }
+.harvest .sheet-actions { margin-top: 6px; gap: 8px; }
+.harvest .sheet-actions .btn { padding: 0 8px; }
+.hv-n { margin: 0; font-size: 13px; color: var(--muted); }
+
+/* ---------- the goal: almost there, and reached ---------- */
+.fm-goal.near { color: var(--warm); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warm) 45%, transparent); }
+.fm-prog.near i { background: var(--warm); }
+.fm-goal { font-variant-numeric: tabular-nums; }
+.fm-hit { position: absolute; left: 16px; right: 16px; width: fit-content; margin: 0 auto; top: calc(var(--sat, 0px) + 64px); z-index: 2; padding: 10px 16px; border-radius: 14px; font-size: 15px; font-weight: 600; text-align: center; color: var(--accent-ink); background: var(--accent); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3); transform: translateY(-12px); opacity: 0; pointer-events: none; transition: opacity 0.3s, transform 0.3s; }
+.fm-hit.show { opacity: 1; transform: translateY(0); }
+@media (prefers-reduced-motion: reduce) { .fm-hit { transition: none; } }
+
+/* ---------- the rule of 100 ---------- */
+.reps { display: block; width: 100%; margin-top: 14px; padding: 14px 16px; border-radius: 16px; text-align: left; color: var(--text); background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); cursor: pointer; }
+.reps > span { display: block; }
+.reps-h { display: flex !important; justify-content: space-between; align-items: baseline; gap: 10px; }
+.reps-t { font-size: 12px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.reps-d { font: 600 12px var(--mono); color: var(--muted); }
+.reps-n { margin-top: 6px; font-size: 15px; color: var(--muted); }
+.reps-n b { font-size: 28px; font-weight: 750; color: var(--text); font-variant-numeric: tabular-nums; }
+.reps-bar { height: 6px; margin-top: 8px; border-radius: 3px; background: var(--surface-2); overflow: hidden; }
+.reps-bar i { display: block; height: 100%; border-radius: 3px; background: color-mix(in srgb, var(--accent) 65%, transparent); transition: width 0.4s; }
+.reps-bar.met i { background: var(--accent); }
+.reps-s { margin-top: 8px; font-size: 13px; color: var(--muted); }
+/* 100 days: 20 across, 5 down */
+.reps-grid { display: grid !important; grid-template-columns: repeat(20, 1fr); gap: 3px; margin-top: 12px; }
+.reps-grid i { aspect-ratio: 1; border-radius: 3px; background: var(--surface-2); }
+.reps-grid i.met { background: var(--accent); }
+.reps-grid i.part { background: color-mix(in srgb, var(--accent) 35%, var(--surface-2)); }
+.reps-grid i.miss { background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); opacity: 0.6; }
+.reps-grid i.fut { background: transparent; box-shadow: inset 0 0 0 1px var(--line); }
+.reps-grid i.now { box-shadow: 0 0 0 2px var(--text); }
+@media (prefers-reduced-motion: reduce) { .reps-bar i { transition: none; } }
+
+/* ---------- search: words or rhymes; long lines wrap ---------- */
+.qmode { display: flex; gap: 8px; margin-top: 10px; }
+.qmode .chip .i { margin-right: 4px; }
+.row-t.wrap { white-space: normal; overflow-wrap: anywhere; font-weight: 500; line-height: 1.35; }
+.page > .search.sm { margin-top: 12px; }
+.sheet .search.sm + .list { margin-top: 6px; }
+/* a line opened from search, lit for a moment */
+.blk.found { animation: found 1.8s ease-out; }
+@keyframes found { 0%, 35% { box-shadow: inset 0 0 0 2px var(--accent), 0 0 0 4px var(--accent-soft); } 100% { box-shadow: none; } }
+@media (prefers-reduced-motion: reduce) { .blk.found { animation: none; box-shadow: inset 0 0 0 2px var(--accent); } }
+/* phones: the bar number lives in the typing box, so the top keeps room for the goal and Done */
+@media (max-width: 480px) {
+  .fm-top { gap: 4px; padding: 0 10px 0 14px; }
+  .fm-bar { display: none; }
+  .fm-top #fmdone { padding: 0 14px; }
+}
+
+/* =====================================================================
+   OCCULT — Settings → Style. Black with a violet bruise, candle-gold, blood-red, bone-white;
+   old serif type for titles and lyrics (the steps stay in the plain face, to read at a glance),
+   a vignette like candlelight, and small ornaments. html:root outranks the theme and accent rules.
+   ===================================================================== */
+html:root[data-style="occult"] {
+  --bg: #07050a;
+  --surface: #110c14;
+  --surface-2: #1b131f;
+  --surface-3: #2a1e2f;
+  --line: #2a1d2c;
+  --text: #ece2cc;           /* bone */
+  --muted: #a08f7a;
+  --faint: #5e5060;
+  --accent: #d4a94f;         /* candle-gold */
+  --accent-ink: #120a04;
+  --accent-soft: color-mix(in srgb, #d4a94f 14%, transparent);
+  --danger: #c8323c;         /* blood */
+  --warm: #e0662f;           /* ember */
+  --rec: #c8323c;
+  --r0: #d4a94f; --r1: #c8323c; --r2: #9b6bd6; --r3: #e8dcc0; --r4: #5fa391; --r5: #e0662f;
+  --glow: color-mix(in srgb, #d4a94f 30%, transparent);
+  --serif: "Cormorant Garamond", "Cormorant", "EB Garamond", "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", "Noto Serif", Georgia, serif;
+  color-scheme: dark;
+}
+html:root[data-style="occult"] body {
+  background:
+    radial-gradient(ellipse at 50% -10%, rgba(212, 169, 79, 0.07), transparent 55%),
+    radial-gradient(ellipse at 50% 120%, rgba(120, 20, 40, 0.10), transparent 60%),
+    var(--bg);
+  background-attachment: fixed;
+}
+/* type: titles, headings and lyrics in the old face */
+[data-style="occult"] .brand,
+[data-style="occult"] .tb-t,
+[data-style="occult"] .sheet-h h2,
+[data-style="occult"] .row-t,
+[data-style="occult"] .empty h3,
+[data-style="occult"] .bline,
+[data-style="occult"] .fm-l,
+[data-style="occult"] .fm-in,
+[data-style="occult"] .fm-intro,
+[data-style="occult"] .reps-n,
+[data-style="occult"] .hv-l { font-family: var(--serif); }
+[data-style="occult"] .brand { letter-spacing: 0.02em; font-weight: 600; }
+[data-style="occult"] .brand b { font-weight: 700; font-style: italic; }
+[data-style="occult"] .brand::after { content: "☾"; margin-left: 2px; font-size: 0.7em; color: var(--accent); opacity: 0.85; }
+[data-style="occult"] .row-t { font-size: 18px; font-weight: 600; letter-spacing: 0.01em; }
+[data-style="occult"] .bline { font-size: 19px; }
+[data-style="occult"] .fm-l { font-size: 22px; }
+[data-style="occult"] .fm-in { font-size: 24px; }
+/* headings: small caps between ornaments */
+[data-style="occult"] .sec-h { font-family: var(--serif); font-size: 13px; letter-spacing: 0.22em; color: var(--accent); }
+[data-style="occult"] .sec-h::before { content: "✦"; margin-right: 8px; font-size: 9px; opacity: 0.7; }
+[data-style="occult"] .blk.label { font-family: var(--serif); letter-spacing: 0.22em; color: var(--accent); }
+[data-style="occult"] .blk.label::before { content: "— "; opacity: 0.5; }
+[data-style="occult"] .blk.label::after { content: " —"; opacity: 0.5; }
+/* surfaces: a hairline of gold */
+[data-style="occult"] .blk.bar,
+[data-style="occult"] .reps,
+[data-style="occult"] .fm-cur { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 16%, transparent); }
+[data-style="occult"] .row-ic { border-radius: 50%; }
+[data-style="occult"] .fab { border-radius: 50%; box-shadow: 0 0 0 1px var(--accent), 0 0 28px var(--glow); }
+/* the rule of 100: a double gold rule, and the days as diamonds */
+[data-style="occult"] .reps { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent), inset 0 0 0 4px var(--surface), inset 0 0 0 5px color-mix(in srgb, var(--accent) 14%, transparent); }
+[data-style="occult"] .reps-t { font-family: var(--serif); letter-spacing: 0.24em; }
+[data-style="occult"] .reps-t::before { content: "☽ "; }
+[data-style="occult"] .reps-t::after { content: " ☾"; }
+[data-style="occult"] .reps-grid { gap: 4px; }
+[data-style="occult"] .reps-grid i { border-radius: 1px; transform: rotate(45deg) scale(0.72); }
+[data-style="occult"] .reps-grid i.met { box-shadow: 0 0 6px var(--glow); }
+/* Flow mode by candlelight: the line you're on glows, and flickers a little on each bar */
+[data-style="occult"] .flowm { background: radial-gradient(ellipse at 50% 40%, #140d16 0%, var(--bg) 70%); }
+[data-style="occult"] .fm-cur:focus-within { box-shadow: inset 0 0 0 1px var(--accent), 0 0 34px -6px var(--glow); }
+[data-style="occult"] .fm-hit { font-family: var(--serif); font-size: 17px; letter-spacing: 0.02em; background: var(--surface); color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent), 0 0 40px var(--glow); }
+[data-style="occult"] .fm-hit::before { content: "✶ "; }
+[data-style="occult"] .fm-hit::after { content: " ✶"; }
+[data-style="occult"] .chip.on, [data-style="occult"] .seg button.on { box-shadow: 0 0 14px -4px var(--glow); }
+
+/* ---------- feel: Flow mode ---------- */
+/* a finished line rises into place; the box breathes on each bar of the beat */
+.fm-l:last-child { animation: fm-rise 0.28s ease-out; }
+@keyframes fm-rise { from { opacity: 0; transform: translateY(10px); } }
+.fm-cur.pulse { animation: fm-pulse 0.5s ease-out; }
+@keyframes fm-pulse { 0% { background: color-mix(in srgb, var(--accent) 9%, var(--surface)); } 100% { background: var(--surface); } }
+@media (prefers-reduced-motion: reduce) { .fm-l:last-child, .fm-cur.pulse { animation: none; } }
+
+/* ---------- Continue: back where you were ---------- */
+.cont { display: flex; align-items: center; gap: 14px; width: 100%; margin-top: 14px; padding: 12px 14px; border-radius: 16px; text-align: left; color: var(--text); background: var(--accent-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent); }
+.cont-ic { display: grid; place-items: center; flex: none; width: 42px; height: 42px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); }
+.cont-m { display: flex; flex-direction: column; min-width: 0; }
+.cont-m b { font-size: 16px; }
+.cont-m span { font-size: 14px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cont:active { transform: scale(0.99); }
+.recap { margin-top: 14px; }
+
+/* the rule of 100 card: a Freewrite button beside today's count */
+.reps-row { display: flex !important; align-items: center; justify-content: space-between; gap: 10px; margin-top: 6px; }
+.reps-row .reps-n { margin-top: 0; }
+.reps-go { flex: none; height: 38px; padding: 0 14px; font-size: 14px; }
+.reps-go .i { margin-right: 6px; }
+
+/* ---------- song status: a small pill after the title, and a filter on Recent ---------- */
+.stp { display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 6px; font: 700 10px var(--mono); text-transform: uppercase; letter-spacing: 0.04em; vertical-align: 2px; color: var(--muted); background: var(--surface-2); }
+.stp.st-idea { color: var(--warm); background: color-mix(in srgb, var(--warm) 12%, transparent); }
+.stp.st-done { color: var(--accent); background: var(--accent-soft); }
+.stf { display: inline-flex; gap: 6px; text-transform: none; letter-spacing: 0; }
+.stf .chip { height: 26px; padding: 0 10px; font-size: 12px; }
+
+/* ---------- bar bank tags ---------- */
+.tag { display: inline-block; margin-right: 6px; padding: 0 6px; border-radius: 5px; font-size: 11px; font-weight: 650; color: var(--accent); background: var(--accent-soft); }
+.tagf { margin: 10px 0 2px; }
+
+/* ---------- the freewrite setup ---------- */
+.fwset .chips { flex-wrap: wrap; }
+.fwset .sec-h { margin-top: 14px; }
+.fwset .chip .i { margin-right: 5px; }
+.fw-go { margin-top: 20px; height: 50px; font-size: 16px; }
+.fw-go .i { margin-right: 8px; }
+.fwset .bpm .icon-btn:disabled { opacity: 0.3; }
+
+/* ---------- Flow mode: bars left today, and your banked bars that rhyme ---------- */
+.fm-day { margin: 6px 16px 0; font: 600 12px var(--font); color: var(--faint); }
+.fm-day.met { color: var(--accent); }
+.fm-bk { display: flex; align-items: flex-start; gap: 8px; width: 100%; padding: 8px 12px; border-radius: 12px; text-align: left; font-size: 15px; line-height: 1.35; color: var(--text); background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); }
+.fm-bk .i { flex: none; margin-top: 2px; color: var(--accent); }
+
+/* ---------- harvest: fit to the beat ---------- */
+.hv-fit { display: flex; align-items: center; gap: 10px; margin: 2px 0 8px; font-size: 14px; font-weight: 600; }
+.hv-fit small { display: block; font-weight: 400; font-size: 12px; color: var(--muted); }
+
+/* ---------- best take ---------- */
+.best { margin-left: 6px; font: 700 11px var(--font); color: var(--accent); }
+
+/* ---------- rehearse: the section big, lit as the beat reaches each syllable ---------- */
+.rehm { position: fixed; inset: 0; z-index: 45; display: flex; flex-direction: column; background: var(--bg); padding: var(--sat, 0px) 0 var(--sab, 0px); }
+.rh-t { font-weight: 700; font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.rh-page { flex: 1; overflow-y: auto; padding: 30vh 22px 40vh; }
+.rh-l { display: flex; gap: 12px; margin: 0 0 16px; font: 500 24px/1.4 var(--font); color: var(--faint); transition: color 0.2s, transform 0.2s; }
+.rh-l.now { color: var(--muted); transform: scale(1.03); transform-origin: left center; }
+.rh-w span { transition: color 0.08s; }
+.rh-l.now .rh-w span.sung { color: var(--text); }
+.rh-l.now .rh-w span.on { color: var(--accent); text-shadow: 0 0 12px var(--glow); }
+.rh-hint { margin: 0; padding: 10px 16px 14px; text-align: center; font-size: 13px; color: var(--faint); }
+[data-style="occult"] .rh-l { font-family: var(--serif); font-size: 26px; }
+[data-style="occult"] .rehm { background: radial-gradient(ellipse at 50% 40%, #140d16 0%, var(--bg) 70%); }
+@media (prefers-reduced-motion: reduce) { .rh-l, .rh-w span { transition: none; } .rh-l.now { transform: none; } }
+
+/* ---------- the week ---------- */
+.recap-big { margin: 0 0 12px; font-size: 15px; color: var(--muted); }
+.recap-big b { font-size: 30px; color: var(--text); }
+.wk { display: flex; gap: 8px; align-items: flex-end; height: 110px; margin: 6px 0 4px; }
+.wk-d { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 6px; height: 100%; }
+.wk-d i { display: block; width: 100%; min-height: 3px; border-radius: 6px 6px 2px 2px; background: color-mix(in srgb, var(--accent) 40%, var(--surface-2)); }
+.wk-d.met i { background: var(--accent); }
+.wk-d span { font: 600 12px var(--mono); color: var(--muted); }

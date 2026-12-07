@@ -21,12 +21,12 @@ export const findBrowser = () => CANDIDATES.find((p) => existsSync(p));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** Test profiles left behind (a run that crashed, a file still locked): gone once they're an hour old. */
-function sweepProfiles() {
+export function sweepProfiles(maxAge = 3600e3) {
   try {
     for (const d of readdirSync(tmpdir())) {
       if (!d.startsWith('flowpad-e2e-')) continue;
       const p = join(tmpdir(), d);
-      try { if (Date.now() - statSync(p).mtimeMs > 3600e3) rmSync(p, { recursive: true, force: true }); } catch { /* in use */ }
+      try { if (Date.now() - statSync(p).mtimeMs > maxAge) rmSync(p, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* in use */ }
     }
   } catch { /* no temp listing */ }
 }

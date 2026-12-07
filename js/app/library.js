@@ -6,7 +6,7 @@
 // =====================================================================
 function Home() {
   setTop({ brand: true, right: `<button class="icon-btn" data-a="settings" aria-label="Settings">${icon('gear')}</button>` });
-  const projects = [...S.projects].sort((a, b) => projTime(b) - projTime(a));
+  const projects = S.projects.filter((p) => p.kind !== 'freewrites').sort((a, b) => projTime(b) - projTime(a));
   const recent = [...S.files].sort(byUpd).slice(0, 4);
   const last = S.settings.lastBackup;
   // one card at a time: backing up comes first, then installing
@@ -20,27 +20,38 @@ function Home() {
         : '';
   view.innerHTML = `<div class="page no-tabs">
     ${notice}
-    <label class="search">${icon('search')}<input id="q" type="search" placeholder="Search lyrics" autocomplete="off" aria-label="Search lyrics"></label>
+    <label class="search">${icon('search')}<input id="q" type="search" placeholder="Search songs, freewrites, bars" autocomplete="off" aria-label="Search songs, freewrites and the bar bank"></label>
+    <div class="qmode" id="qmode" hidden><button class="chip sm on" data-m="words" aria-pressed="true">Words</button><button class="chip sm" data-m="rhyme" aria-pressed="false">${icon('rhyme', 'sm')}Rhymes with</button></div>
     <div id="results"></div>
     <div id="home-main">
-      ${recent.length ? `<div class="sec-h">Recent</div><ul class="list">${recent.map((f) => fileRow(f, { path: true })).join('')}</ul>` : ''}
+      ${contCard()}
+      ${recapCard()}
+      ${repsCard()}
+      ${recent.length ? `<div class="sec-h">Recent<span class="grow"></span><span class="stf" id="stf">${STATUSES.map(([k, l]) => `<button class="chip sm${S.homeStatus === k ? ' on' : ''}" data-st="${k}" aria-pressed="${S.homeStatus === k}">${l}</button>`).join('')}</span></div><ul class="list" id="songl"></ul>` : ''}
+      <div class="sec-h">Your writing</div>
+      ${writingRows()}
       <div class="sec-h">Projects <span class="count">${projects.length || ''}</span></div>
       ${projects.length ? `<ul class="list">${projects.map(projRow).join('')}</ul>` : empty('project', 'Nothing here yet', 'Start a song right away, or a project to keep an album together.', [['New song', 'qsong', true], ['New project', 'qproj']])}
     </div>
   </div>
   <button class="fab" data-a="add" aria-label="New">${icon('plus')}</button>`;
 
-  const q = $('#q');
-  q.addEventListener('input', () => {
-    const s = q.value.trim().toLowerCase();
-    $('#home-main').hidden = !!s;
-    const res = $('#results');
-    if (!s) { res.innerHTML = ''; return; }
-    const hits = S.files.filter((f) => `${f.title}\n${f.text}`.toLowerCase().includes(s)).sort(byUpd).slice(0, 50);
-    res.innerHTML = hits.length
-      ? `<div class="sec-h">Results <span class="count">${hits.length}</span></div><ul class="list">${hits.map((f) => fileRow(f, { q: s })).join('')}</ul>`
-      : empty('search', 'No matches', 'Try another word or phrase.');
+  wireSearch($('#q'), $('#qmode'), $('#results'), (on) => { $('#home-main').hidden = on; });
+  // Recent: the last four songs — or, with a status picked, every song at that status
+  const songl = $('#songl');
+  const showSongs = () => {
+    if (!songl) return;
+    const list = S.homeStatus ? S.files.filter((f) => statusOf(f) === S.homeStatus).sort(byUpd) : recent;
+    songl.innerHTML = list.length ? list.map((f) => fileRow(f, { path: true })).join('') : `<li>${empty('file', 'None yet', `Set a song’s status from its ⋯ menu → Status.`)}</li>`;
+  };
+  if ($('#stf')) $('#stf').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-st]');
+    if (!b) return;
+    S.homeStatus = S.homeStatus === b.dataset.st ? null : b.dataset.st;
+    $$('#stf [data-st]').forEach((x) => { x.classList.toggle('on', x.dataset.st === S.homeStatus); x.setAttribute('aria-pressed', String(x.dataset.st === S.homeStatus)); });
+    showSongs();
   });
+  showSongs();
 
   VA.qsong = quickFile;
   VA.qproj = newProject;
@@ -52,7 +63,7 @@ function Home() {
     title: 'Create',
     items: [
       { label: 'New song', icon: 'file', hint: 'Start writing now', onClick: quickFile },
-      { label: 'Freewrite', icon: 'pen', hint: 'A new song in Flow mode: write over the beat without stopping', onClick: () => { S.flowNext = true; quickFile(); } },
+      { label: 'Freewrite', icon: 'pen', hint: 'Write over the beat without stopping · saved in Freewrites', onClick: freewriteSetup },
       { label: 'New project', icon: 'project', hint: 'Album, mixtape, EP', onClick: newProject },
     ],
   });
@@ -64,6 +75,7 @@ function Home() {
 function Project(id) {
   const p = proj(id);
   if (!p) return go('#/', true);
+  if (p.kind === 'freewrites') return Freewrites(p);
   setTop({
     back: '#/', title: p.name, sub: 'Project',
     onTitle: async () => { const v = await ask({ title: 'Rename project', value: p.name }); if (v) { p.name = v; await saveNow('projects', p); rerender(); } },
@@ -187,13 +199,15 @@ function openSettings() {
   const sh = sheet({
     title: 'Settings',
     html: `<div class="set-sec">General</div>
-      <div class="set-row"><div class="lbl">Theme</div><div class="seg" id="thm">${['dark', 'light', 'system'].map((t) => `<button data-t="${t}" class="${S.settings.theme === t ? 'on' : ''}">${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}</div></div>
-      <div class="set-row"><div class="lbl">Accent</div><div class="swatches" id="acc">${ACCENTS.map(([k, l]) => `<button data-c="${k}" class="sw ${(S.settings.accentColor || 'blue') === k ? 'on' : ''}" aria-label="${l}" title="${l}"></button>`).join('')}</div></div>
+      <div class="set-row"><div><div class="lbl">Style</div><div class="sub" id="stys">${S.settings.style === 'occult' ? 'Candle-gold and blood-red on black, old serif type' : 'Clean and minimal'}</div></div><div class="seg" id="sty">${[['clean', 'Clean'], ['occult', 'Occult']].map(([k, l]) => `<button data-v="${k}" class="${(S.settings.style || 'clean') === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
+      <div class="set-row sty-dep"><div class="lbl">Theme</div><div class="seg" id="thm">${['dark', 'light', 'system'].map((t) => `<button data-t="${t}" class="${S.settings.theme === t ? 'on' : ''}">${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}</div></div>
+      <div class="set-row sty-dep"><div class="lbl">Accent</div><div class="swatches" id="acc">${ACCENTS.map(([k, l]) => `<button data-c="${k}" class="sw ${(S.settings.accentColor || 'blue') === k ? 'on' : ''}" aria-label="${l}" title="${l}"></button>`).join('')}</div></div>
       <label class="set-row"><div><div class="lbl">High contrast</div><div class="sub">Brighter text and clearer edges, for writing in sunlight</div></div><input type="checkbox" class="switch" id="hc" ${S.settings.contrast ? 'checked' : ''}></label>
       <label class="set-row"><div><div class="lbl">Online dictionary</div><div class="sub">Exact syllables, stresses and rhymes. Off keeps everything on this device.</div></div><input type="checkbox" class="switch" id="onl" ${S.settings.online ? 'checked' : ''}></label>
       <div class="set-sec">Writing</div>
       <div class="set-row"><div><div class="lbl">Typing</div><div class="sub">On the step, or in a bar above the keyboard</div></div><div class="seg" id="tbar">${[['auto', 'Auto'], ['step', 'Step'], ['bar', 'Bar']].map(([k, l]) => `<button data-v="${k}" class="${(S.settings.typeBar == null ? 'auto' : S.settings.typeBar ? 'bar' : 'step') === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
       <div class="set-row"><div><div class="lbl">Step size</div><div class="sub">Or pinch the grid</div></div><div class="seg" id="zm">${[[0.85, 'S'], [1, 'M'], [1.3, 'L']].map(([z, l]) => `<button data-z="${z}" class="${Math.abs((S.settings.zoom || 1) - z) < 0.01 ? 'on' : ''}" aria-label="Step size ${l}">${l}</button>`).join('')}</div></div>
+      <button class="menu-i" id="reps">${icon('sparkle')}<span>Rule of 100</span><small id="repsv">${S.settings.repsHidden ? 'Hidden from home' : `${S.settings.repTarget || 100} bars a day`}</small></button>
       <button class="menu-i" id="retips">${icon('sparkle')}<span>Show tips again</span><small>Each shows once, when it’s useful</small></button>
       <div class="set-sec">Sound &amp; timing</div>
       <button class="menu-i" id="cal">${icon('metro')}<span>Headphone delay</span><small id="calv">${S.settings.latencyMs != null ? `${S.settings.latencyMs} ms · measured` : 'Automatic · measure it'}</small></button>
@@ -209,6 +223,7 @@ function openSettings() {
       <a class="menu-i" href="https://github.com/CastilloTech/FlowPad/issues/new" target="_blank" rel="noopener">${icon('pen')}<span>Send feedback</span><small>GitHub</small></a>`,
   });
   const el = sh.el;
+  $('#reps', el).addEventListener('click', () => repsSheet(() => { $('#repsv', el).textContent = S.settings.repsHidden ? 'Hidden from home' : `${repTarget()} bars a day`; }));
   $('#cal', el).addEventListener('click', () => calibrate(() => { $('#calv', el).textContent = S.settings.latencyMs != null ? `${S.settings.latencyMs} ms · measured` : 'Automatic · measure it'; }));
   $('#thm', el).addEventListener('click', (e) => {
     const b = e.target.closest('[data-t]');
@@ -234,6 +249,15 @@ function openSettings() {
     fn(b);
     saveSettings();
     $$(`${id} button`, el).forEach((x) => x.classList.toggle('on', x === b));
+  });
+  const styleDeps = () => $$('.sty-dep', el).forEach((r) => { r.style.display = S.settings.style === 'occult' ? 'none' : ''; }); // Occult has its own colours
+  styleDeps();
+  seg('#sty', (b) => {
+    S.settings.style = b.dataset.v === 'occult' ? 'occult' : undefined;
+    applyTheme();
+    styleDeps();
+    $('#stys', el).textContent = S.settings.style ? 'Candle-gold and blood-red on black, old serif type' : 'Clean and minimal';
+    buzz(10);
   });
   seg('#tbar', (b) => { S.settings.typeBar = { auto: undefined, step: false, bar: true }[b.dataset.v]; if (S.cur) toast('Takes effect when you next open a song'); });
   seg('#zm', (b) => { S.settings.zoom = +b.dataset.z; const g = $('#gsheet'); if (g) g.style.setProperty('--cz', S.settings.zoom); });

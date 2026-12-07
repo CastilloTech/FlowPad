@@ -8,8 +8,10 @@
 // leave. Stop typing for a moment and a few rhymes for your last word fade in under your line.
 // Or say it: rap over the loop and your words are written down, a line per bar of the beat — and
 // recorded, so they land on the steps you actually said them on, and the take is kept.
-// A soft goal (bars or minutes) fills a thin line at the top. When you're done, the harvest:
-// pick the lines that hit and copy them on.
+// A goal (bars, minutes, or the day's rule-of-100 bars) fills a thin line at the top; it turns
+// warmer close to the end, and when you reach it the phone buzzes, a chime plays and a note says
+// so, then gets out of the way. The line you're typing sits in a box with its bar number, and the
+// lines above are numbered too. When you're done, the harvest: pick the lines that hit, copy them on.
 
 /** Open Flow mode on the editor `ed`. Returns { close }; onClose runs once it's closed. */
 function flowMode(ed, { syncTransport, stopPlayer, updateTransportUI, sayTake, onClose }) {
@@ -33,10 +35,12 @@ function flowMode(ed, { syncTransport, stopPlayer, updateTransportUI, sayTake, o
       <button class="btn" id="fmdone">Done</button>
     </div>
     <div class="fm-prog" id="fmprog" hidden><i></i></div>
+    <div class="fm-day" id="fmday"></div>
+    <div class="fm-hit" id="fmhit" role="status" aria-live="polite"></div>
     <div class="fm-page" id="fmpage">
       <p class="fm-intro" id="fmintro">Write without stopping. <b>Enter</b> starts the next bar. Don’t fix anything — shape it after.${canSay ? ' Or tap the mic and rap it.' : ''}</p>
       <div id="fmlines"></div>
-      <textarea class="fm-in" id="fmin" rows="1" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="enter" aria-label="The line you're writing"></textarea>
+      <div class="fm-cur" id="fmcur"><span class="fm-n" id="fmn" aria-hidden="true">1</span><textarea class="fm-in" id="fmin" rows="1" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="enter" placeholder="Type bar 1 here" aria-label="Bar 1: the line you're writing"></textarea></div>
       <p class="fm-note" id="fmnote" hidden></p>
       <div class="fm-rhy" id="fmrhy" aria-label="Rhymes for your last word"></div>
     </div>`;
@@ -65,6 +69,9 @@ function flowMode(ed, { syncTransport, stopPlayer, updateTransportUI, sayTake, o
   ed.flowTick = (b, k) => {
     if (k % 4 === 0) dots.forEach((d, i) => d.classList.toggle('on', i === k / 4));
     if (k !== 0) return;
+    // the box you type in breathes on each new bar of the beat
+    const box = $f('#fmcur');
+    if (box && !calm()) { box.classList.remove('pulse'); void box.offsetWidth; box.classList.add('pulse'); }
     barStarts.push([now(), ++barN]);
     if (barStarts.length > 64) barStarts.shift();
     // saying it: a bar the beat has moved past (with nothing more heard for it) is a line
@@ -77,27 +84,60 @@ function flowMode(ed, { syncTransport, stopPlayer, updateTransportUI, sayTake, o
   document.addEventListener('visibilitychange', onVis);
   wake();
 
-  // ----- a soft goal: a thin line fills, no fuss when it's full -----
-  const GOALS = [null, { bars: 16 }, { bars: 32 }, { min: 10 }];
+  // ----- the goal: a thin line fills; near the end it warms up, and reaching it is a heads-up -----
+  // today: the rule of 100 — bars written today (anywhere) against the daily target
+  const GOALS = [null, { bars: 16 }, { bars: 32 }, { min: 10 }, { today: true }];
   let goalI = clamp(S.settings.flowGoal ?? 1, 0, GOALS.length - 1);
   const t0 = Date.now();
+  let wasMet = null, hitT = 0; // wasMet: null until the goal's first look, so one already reached doesn't announce itself
+  const mmss = (ms) => { const sec = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`; };
+  function goalState() {
+    const g = GOALS[goalI];
+    if (!g) return null;
+    if (g.bars) return { p: shown / g.bars, near: g.bars - shown <= 4, label: (met) => (met ? `${g.bars} bars ✓` : `${shown}/${g.bars} bars`), hit: `${g.bars} bars ✓ Keep going, or tap Done.` };
+    if (g.min) { const left = g.min * 60000 - (Date.now() - t0); return { p: 1 - left / (g.min * 60000), near: left <= 60000, label: (met) => (met ? `${g.min} min ✓` : `${mmss(left)} left`), hit: `${g.min} minutes ✓ Keep going, or tap Done.` }; }
+    const t = repTarget(), n = barsToday();
+    return { p: n / t, near: t - n <= 4, label: (met) => (met ? `${t} today ✓` : `${n}/${t} today`), hit: `${t} bars today ✓ That’s your rule of 100.` };
+  }
   function showGoal() {
-    const g = GOALS[goalI], p = !g ? 0 : g.bars ? shown / g.bars : (Date.now() - t0) / (g.min * 60000);
-    const met = !!g && p >= 1;
-    $f('#fmgoal').textContent = !g ? 'No goal' : `${g.bars ? `${g.bars} bars` : `${g.min} min`}${met ? ' ✓' : ''}`;
+    const g = goalState(), met = !!g && g.p >= 1;
+    $f('#fmgoal').textContent = g ? g.label(met) : 'No goal';
     $f('#fmgoal').classList.toggle('met', met);
+    $f('#fmgoal').classList.toggle('near', !!g && !met && g.near);
     $f('#fmprog').hidden = !g;
     $f('#fmprog').classList.toggle('met', met);
-    $f('#fmprog i').style.width = `${Math.min(1, p) * 100}%`;
+    $f('#fmprog').classList.toggle('near', !!g && !met && g.near);
+    $f('#fmprog i').style.width = `${Math.min(1, Math.max(0, g ? g.p : 0)) * 100}%`;
+    // the rule of 100, whatever the goal: bars left today (the "today" goal says it already)
+    const day = $f('#fmday'), t = repTarget(), left = t - barsToday();
+    day.hidden = !!(GOALS[goalI] && GOALS[goalI].today) || !!S.settings.repsHidden;
+    day.textContent = left > 0 ? `${left} bars left today` : `${t} today ✓`;
+    day.classList.toggle('met', left <= 0);
+    if (wasMet === false && met) headsUp(g.hit);
+    wasMet = met;
+  }
+  /** Reached: a buzz, a chime over the beat, and a note that fades — nothing to tap, nothing in the way. */
+  function headsUp(text) {
+    try { if (navigator.vibrate) navigator.vibrate([60, 80, 60]); } catch (e) { /* not allowed */ }
+    try { audio.ui('bar'); } catch (e) { /* no sound */ }
+    const h = $f('#fmhit');
+    h.textContent = text;
+    h.classList.add('show');
+    clearTimeout(hitT);
+    hitT = setTimeout(() => h.classList.remove('show'), 5000);
   }
   $f('#fmgoal').addEventListener('click', () => {
     goalI = (goalI + 1) % GOALS.length;
     S.settings.flowGoal = goalI;
     saveSettings();
+    wasMet = null;
     showGoal();
     if (!saying) inp.focus();
   });
-  const goalT = setInterval(showGoal, 5000);
+  const goalT = setInterval(showGoal, 1000);
+  // the day's rule-of-100 target reached while flowing (whatever the goal): the same heads-up — messages are hidden here
+  const onReps = (e) => { if (GOALS[goalI] && GOALS[goalI].today) return; headsUp(`${e.detail.target} bars today ✓ That’s your rule of 100.`); };
+  window.addEventListener('fp:reps', onReps);
   showGoal();
 
   // ----- writing -----
@@ -113,11 +153,12 @@ function flowMode(ed, { syncTransport, stopPlayer, updateTransportUI, sayTake, o
     }
     firstRow = rows.length;
   }
-  function addLine(text) {
+  /** A line into the song as a bar. From the bank: with its own rhythm, and not counted again. */
+  function addLine(text, banked) {
     const line = text.replace(/\s+/g, ' ').trim();
     if (!line) return;
     if (firstRow < 0) startHere();
-    rows.push({ type: 'bar', cells: SH.spreadCells(line, 'even'), pat: null });
+    rows.push(banked ? bankRow(banked) : { type: 'bar', cells: SH.spreadCells(line, 'even'), pat: null });
     ed.commit();
     written++;
     showLine(line);
@@ -129,15 +170,25 @@ function flowMode(ed, { syncTransport, stopPlayer, updateTransportUI, sayTake, o
     shown++;
     const p = document.createElement('p');
     p.className = 'fm-l';
-    p.textContent = line;
+    p.innerHTML = `<span class="fm-n" aria-hidden="true">${shown}</span><span class="fm-t"></span>`;
+    p.lastChild.textContent = line;
     $f('#fmlines').appendChild(p);
     $f('#fmintro').hidden = true;
-    $f('#fmbar').textContent = `Bar ${shown + 1}`;
+    numberLine();
     showGoal();
+  }
+  /** The box you type in: the next bar's number, and where to type it. */
+  function numberLine() {
+    const n = shown + 1;
+    $f('#fmbar').textContent = `Bar ${n}`;
+    $f('#fmn').textContent = n;
+    inp.placeholder = saying ? 'Listening…' : `Type bar ${n} here`;
+    inp.setAttribute('aria-label', `Bar ${n}: the line you're writing`);
   }
   const keepInView = () => { page.scrollTop = page.scrollHeight; };
   const grow = () => { inp.style.height = 'auto'; inp.style.height = `${inp.scrollHeight}px`; };
   function next() {
+    if (inp.value.trim()) buzz(6); // a line down: a tiny tap
     addLine(inp.value);
     inp.value = '';
     grow();
@@ -156,7 +207,7 @@ function flowMode(ed, { syncTransport, stopPlayer, updateTransportUI, sayTake, o
     if (inp.value.includes('\n')) {
       const parts = inp.value.split('\n');
       inp.value = parts.pop();
-      parts.forEach(addLine);
+      parts.forEach((x) => addLine(x));
       keepInView();
     }
     grow();
@@ -182,15 +233,40 @@ function flowMode(ed, { syncTransport, stopPlayer, updateTransportUI, sayTake, o
     if (my !== rhymeReq || closed) return;
     const list = r.list.filter((x) => !x.word.includes(' ') && x.word.toLowerCase() !== w.toLowerCase()).slice(0, 5);
     const multi = m.list.slice(0, 3);
-    if (!list.length && !multi.length) return;
+    const banked = bankRhymes(w);
+    if (!list.length && !multi.length && !banked.length) return;
     rhy.innerHTML = [...list.map((x) => ({ ...x, m: false })), ...multi.map((x) => ({ ...x, m: true }))]
-      .map((x) => `<button class="fm-rw${x.m ? ' multi' : ''}" data-w="${esc(x.word)}">${esc(x.word)}</button>`).join('');
+      .map((x) => `<button class="fm-rw${x.m ? ' multi' : ''}" data-w="${esc(x.word)}">${esc(x.word)}</button>`).join('')
+      + banked.map((b) => `<button class="fm-bk" data-bk="${b.id}">${icon('bank', 'sm')}<span>${esc(b.text)}</span></button>`).join('');
     rhy.classList.add('show');
   }
   function hideRhymes() { rhymeReq++; rhy.classList.remove('show'); }
+  /** Up to two bars from your bank that end on a rhyme for w — your own lines, back when they fit. */
+  function bankRhymes(w) {
+    const k = syl.rhymeKey(w), ok = syl.offlineKey(w), here = new Set([...$f('#fmlines').querySelectorAll('.fm-t')].map((x) => x.textContent));
+    if (!k) return [];
+    return bankSorted().filter((b) => {
+      const lw = lastWordOf(b.text);
+      if (!lw || here.has(b.text) || syl.clean(lw) === syl.clean(w)) return false;
+      const lk = syl.rhymeKey(lw);
+      return lk === k || (k.startsWith('P:') !== lk.startsWith('P:') && syl.offlineKey(lw) === ok);
+    }).slice(0, 2);
+  }
   // tapping one adds it to your line, and the keyboard stays up
-  rhy.addEventListener('pointerdown', (e) => { if (e.target.closest('[data-w]')) e.preventDefault(); });
+  rhy.addEventListener('pointerdown', (e) => { if (e.target.closest('[data-w], [data-bk]')) e.preventDefault(); });
   rhy.addEventListener('click', (e) => {
+    const bk = e.target.closest('[data-bk]');
+    if (bk) {
+      // a banked bar: what you were typing goes down first, then the bar from the bank as the next line
+      const bar = bankBar(bk.dataset.bk);
+      if (!bar) return;
+      if (inp.value.trim()) next();
+      addLine(bar.text, bar);
+      keepInView();
+      hideRhymes();
+      inp.focus();
+      return;
+    }
     const b = e.target.closest('[data-w]');
     if (!b) return;
     inp.value = `${inp.value.replace(/\s+$/, '')}${inp.value.trim() ? ' ' : ''}${b.dataset.w} `;
@@ -258,6 +334,7 @@ function flowMode(ed, { syncTransport, stopPlayer, updateTransportUI, sayTake, o
     inp.readOnly = true;
     inp.blur();
     el.classList.add('saying');
+    numberLine();
     if (!take || take.listening) note(`Listening${take ? ' and recording' : ''} — rap over the beat. Each bar becomes a line.`);
     showSay();
   }
@@ -265,6 +342,7 @@ function flowMode(ed, { syncTransport, stopPlayer, updateTransportUI, sayTake, o
     saying = false;
     el.classList.remove('saying');
     showSay();
+    numberLine();
     if (take) {
       // the recording: its words onto the steps they were said on, in bars after this session's label
       const t = take;
@@ -307,7 +385,15 @@ function flowMode(ed, { syncTransport, stopPlayer, updateTransportUI, sayTake, o
     addLine(inp.value); // the line you were on counts too
     clearTimeout(rhymeT);
     clearInterval(goalT);
+    clearTimeout(hitT);
+    if (isFreewrite(f)) {
+      // a freewrite remembers how much and how long, for the Freewrites folder
+      const fw = f.fw || { bars: 0, secs: 0 };
+      f.fw = { bars: fw.bars + written, secs: fw.secs + Math.round((Date.now() - t0) / 1000) };
+      saveSoon('files', f);
+    }
     document.removeEventListener('visibilitychange', onVis);
+    window.removeEventListener('fp:reps', onReps);
     if (lock) lock.release().catch(() => {});
     ed.flowTick = null;
     if (!wasPlaying && T.drums) { T.drums = false; syncTransport(); }
@@ -343,8 +429,16 @@ function harvestSheet(ed, a, z, title) {
     cls: 'harvest',
     html: `<p class="msg">Tap the lines that hit — they’re copied on, and everything stays here too.${found ? ` You made ${found} without trying.` : ''}</p>
       <div class="hv" id="hv">${lines.map((l, i) => `<button class="hv-l bline" data-i="${i}" aria-pressed="false">${l.html}${l.multi ? '<span class="hv-tag">multi</span>' : ''}</button>`).join('')}</div>
-      <div class="sheet-actions"><button class="btn" data-a="hvhere" disabled>New section</button><button class="btn primary" data-a="hvnew" disabled>New song</button></div>`,
+      <div class="hv-foot"><label class="hv-fit"><input type="checkbox" class="switch" id="hvfit" ${S.settings.harvestFit === false ? '' : 'checked'}><span>Fit to the beat <small>stressed syllables onto the kicks and snares</small></span></label>
+      <p class="hv-n" id="hvn">Pick lines, then copy them to:</p>
+      <div class="sheet-actions"><button class="btn" data-a="hvbank" disabled>${icon('bank', 'sm')}Bar bank</button><button class="btn" data-a="hvhere" disabled>New section</button><button class="btn primary" data-a="hvnew" disabled>New song</button></div></div>`,
     actions: {
+      hvbank: async () => {
+        const pick = chosen();
+        sh.close();
+        for (const l of pick) await bankAdd(ed.rows[l.r].cells, ed.f);
+        toast(`${plural(pick.length, 'line')} saved to the bar bank`, { label: 'Open', fn: () => go('#/b') });
+      },
       hvhere: async () => {
         const pick = chosen();
         const name = await ask({ title: 'Name the section', value: 'Verse', ok: 'Add' });
@@ -354,11 +448,12 @@ function harvestSheet(ed, a, z, title) {
         if (rows.length && rows[rows.length - 1].type !== 'blank') rows.push({ type: 'blank' });
         rows.push({ type: 'label', text: name });
         const at = rows.length;
-        pick.forEach((l) => rows.push({ type: 'bar', cells: [...rows[l.r].cells], pat: null }));
+        // copies: already counted; fitted to the beat where they land, if asked
+        pick.forEach((l) => { const i = rows.length; rows.push({ type: 'bar', cells: fit() ? ed.fitCells(l.text, i) : [...rows[l.r].cells], pat: null, c: 1 }); });
         ed.commit();
         const b = ed.blkEl(at - 1);
         if (b) b.scrollIntoView({ block: 'start', behavior: 'smooth' });
-        toast(`${plural(pick.length, 'line')} copied to “${name}”`, { label: 'Undo', fn: ed.undo });
+        toast(`${plural(pick.length, 'line')} copied to “${name}”${fit() ? ', fitted to the beat' : ''}`, { label: 'Undo', fn: ed.undo });
       },
       hvnew: async () => {
         const pick = chosen(), f = ed.f;
@@ -368,16 +463,18 @@ function harvestSheet(ed, a, z, title) {
         const nf = normFile({
           id: FP.uid(), projectId: f.projectId, folderId: f.folderId, title: name, created: Date.now(), updated: Date.now(),
           bpm: f.bpm, swing: f.swing, beat: { def: f.beat.def, bars: {} },
-          sheet: pick.map((l) => ({ type: 'bar', cells: [...ed.rows[l.r].cells], pat: null })), text: pick.map((l) => l.text).join('\n'),
+          sheet: pick.map((l, k) => ({ type: 'bar', cells: fit() ? ed.fitText(l.text, k, (pattern(f.beat.def) || {}).steps) : [...ed.rows[l.r].cells], pat: null, c: 1 })), text: pick.map((l) => l.text).join('\n'),
         });
         if (f.track) nf.track = { ...f.track }; // the same beat
         S.files.push(nf);
         await saveNow('files', nf);
-        toast(`${plural(pick.length, 'line')} copied to “${nf.title}”`, { label: 'Open', fn: () => go(`#/e/${nf.id}`) });
+        toast(`${plural(pick.length, 'line')} copied to “${nf.title}”${fit() ? ', fitted to the beat' : ''}`, { label: 'Open', fn: () => go(`#/e/${nf.id}`) });
       },
     },
   });
   const chosen = () => lines.filter((_, i) => picked.has(i));
+  const fit = () => !!sh.el.querySelector('#hvfit')?.checked;
+  sh.el.querySelector('#hvfit').addEventListener('change', (e) => { S.settings.harvestFit = e.target.checked; saveSettings(); });
   sh.el.querySelector('#hv').addEventListener('click', (e) => {
     const b = e.target.closest('.hv-l');
     if (!b) return;
@@ -387,8 +484,7 @@ function harvestSheet(ed, a, z, title) {
     b.setAttribute('aria-pressed', String(on));
     buzz(on ? 8 : 4);
     const n = picked.size;
-    sh.el.querySelectorAll('[data-a="hvhere"], [data-a="hvnew"]').forEach((x) => { x.disabled = !n; });
-    sh.el.querySelector('[data-a="hvhere"]').textContent = n ? `${plural(n, 'line')} → new section` : 'New section';
-    sh.el.querySelector('[data-a="hvnew"]').textContent = n ? `${plural(n, 'line')} → new song` : 'New song';
+    sh.el.querySelectorAll('[data-a="hvbank"], [data-a="hvhere"], [data-a="hvnew"]').forEach((x) => { x.disabled = !n; });
+    sh.el.querySelector('#hvn').textContent = n ? `${plural(n, 'line')} picked — copy to:` : 'Pick lines, then copy them to:';
   });
 }
