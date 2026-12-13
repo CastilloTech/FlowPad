@@ -57,6 +57,7 @@ const S = {
   flows: [], // saved bar rhythms (kv 'flows')
   bars: [], // the bar bank (store 'bars')
   reps: { id: 'reps', days: {}, start: null }, // bars written per day, for the rule of 100 (kv 'reps')
+  ws: null, // the Workshop: XP, bests, badges, shields (kv 'workshop')
   jump: null, // { id, r }: open that song at that line (from search)
 };
 
@@ -452,11 +453,12 @@ function route(keepScroll) {
   if (k === 'p') Project(id);
   else if (k === 'f') Folder(id);
   else if (k === 'b') BarBank();
+  else if (k === 'w') Workshop();
   else if (k === 'e') Editor(id);
   else Home();
   window.scrollTo(0, keepScroll ? y : 0);
   // slide in from the side you're heading: deeper (home → project → song) from the right
-  const depth = { p: 1, b: 1, f: 2, e: 3 }[k] || 0;
+  const depth = { p: 1, b: 1, w: 1, f: 2, e: 3 }[k] || 0;
   if (!keepScroll && !calm() && depth !== lastDepth) {
     view.classList.remove('in-fwd', 'in-back');
     void view.offsetWidth;
@@ -728,7 +730,7 @@ async function protectStorage() {
     persisted = (await navigator.storage.persisted()) || (await navigator.storage.persist());
   } catch (e) { /* not supported */ }
 }
-const backupData = () => ({ app: 'FlowPad', version: 1, exported: new Date().toISOString(), projects: S.projects, folders: S.folders, files: S.files, patterns: S.patterns, bars: S.bars, reps: S.reps });
+const backupData = () => ({ app: 'FlowPad', version: 1, exported: new Date().toISOString(), projects: S.projects, folders: S.folders, files: S.files, patterns: S.patterns, bars: S.bars, reps: S.reps, workshop: S.ws });
 const backupDay = () => new Date().toISOString().slice(0, 10);
 function backedUp() {
   S.settings.lastBackup = Date.now();
@@ -801,6 +803,7 @@ async function restoreBackup(fl) {
     const start = [S.reps.start, data.reps.start].filter(Boolean).sort()[0] || null;
     await db.put('kv', { id: 'reps', days, start });
   }
+  if (data.workshop && data.workshop.xp) await db.put('kv', mergeWs(S.ws || wsNew(), data.workshop)); // XP, bests and badges: the better of each
   if (files) {
     for (const [store, list] of [['beats', data.beats], ['recordings', data.recordings]]) {
       for (const m of list || []) {
@@ -820,9 +823,10 @@ let installEvt = null; // Chrome / Edge / Android hand us their install prompt t
 window.addEventListener('beforeinstallprompt', (e) => {
   e.preventDefault();
   installEvt = e;
-  // show the offer if we're on the home screen and not in the middle of a search
+  // show the offer now if it's due and we're on the home screen — not in the middle of a search, and
+  // not with a sheet open (a redraw would close it). Otherwise it shows the next time home draws.
   const q = document.querySelector('#q');
-  if ((location.hash === '' || location.hash === '#/') && !document.querySelector('.notice:not(.recap)') && !(q && q.value)) rerender();
+  if ((location.hash === '' || location.hash === '#/') && installOffer() === 'prompt' && !openSheets.length && !document.querySelector('.notice:not(.recap)') && !(q && q.value)) rerender();
 });
 window.addEventListener('appinstalled', () => { installEvt = null; S.settings.installed = true; saveSettings(); toast('FlowPad is on your home screen'); });
 const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;

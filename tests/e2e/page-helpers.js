@@ -9,6 +9,11 @@ window.E2E = {
     for (const end = Date.now() + timeout; Date.now() < end; await E2E.sleep(50)) { const v = fn(); if (v) return v; }
     return null;
   },
+  /** Open the first song on the home screen and wait until its sheet is on screen (a busy machine can take a while). */
+  async openSong() {
+    (await E2E.until(() => document.querySelector('.row[data-go^="#/e/"]'), 10000)).click();
+    await E2E.until(() => document.body.classList.contains('ed') && document.querySelector('.blk'), 10000);
+  },
   bars: () => [...document.querySelectorAll('.blk.bar')],
   /** A bar's steps as text, "·" for a rest. */
   steps: (bar) => [...bar.querySelectorAll('.ct')].map((c) => c.textContent || '·').join(' '),

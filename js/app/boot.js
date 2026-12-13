@@ -30,6 +30,8 @@ async function load() {
   S.flows = fl ? fl.list : [];
   const rp = kv.find((x) => x.id === 'reps');
   S.reps = rp && rp.days ? rp : { id: 'reps', days: {}, start: null };
+  const wk = kv.find((x) => x.id === 'workshop');
+  S.ws = { ...wsNew(), ...(wk && wk.xp ? wk : {}) };
   S.bars = await db.all('bars');
   if (st) Object.assign(S.settings, st);
   S.projects = projects;

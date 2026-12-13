@@ -35,8 +35,9 @@ function countBars(n) {
 function streak() {
   const t = repTarget();
   let k = dayKey(), n = 0;
-  if (barsOn(k) < t) k = addDays(k, -1);
-  while (barsOn(k) >= t) { n++; k = addDays(k, -1); }
+  const met = (d) => barsOn(d) >= t || !!(S.ws && S.ws.shielded && S.ws.shielded[d]); // a streak shield covers a missed day
+  if (!met(k)) k = addDays(k, -1);
+  while (met(k)) { n++; k = addDays(k, -1); }
   return n;
 }
 /** Where this run of 100 days stands. */
@@ -53,7 +54,7 @@ function repsCard() {
   const t = repTarget(), n = barsToday(), st = streak(), { start, today, day, hit, done } = repRun();
   const cells = range(100).map((i) => {
     const k = addDays(start, i), m = barsOn(k);
-    const c = k > today ? 'fut' : m >= t ? 'met' : m > 0 ? 'part' : k === today ? '' : 'miss';
+    const c = k > today ? 'fut' : m >= t || (S.ws && S.ws.shielded[k]) ? 'met' : m > 0 ? 'part' : k === today ? '' : 'miss';
     return `<i class="${c}${k === today ? ' now' : ''}"></i>`;
   }).join('');
   return `<div class="reps" data-a="reps" role="button" tabindex="0" aria-label="Rule of 100: ${n} of ${t} bars today. Day ${Math.min(day, 100)} of 100.">
@@ -348,6 +349,7 @@ function writingRows() {
   const p = fwProject(), fws = p ? S.files.filter((f) => f.projectId === p.id) : [];
   const lastFw = fws.reduce((a, f) => Math.max(a, f.created || 0), 0);
   return `<ul class="list">
+    ${workshopRow()}
     <li class="row" data-a="fwopen"><span class="row-ic accent">${icon('pen')}</span><div class="row-main"><div class="row-t">${esc(p ? p.name : 'Freewrites')}</div><div class="row-s">${fws.length ? `${plural(fws.length, 'freewrite')} · last ${ago(lastFw)}` : 'Write without stopping over a beat'}</div></div></li>
     <li class="row" data-go="#/b"><span class="row-ic">${icon('bank')}</span><div class="row-main"><div class="row-t">Bar bank</div><div class="row-s">${S.bars.length ? `${plural(S.bars.length, 'bar')} saved` : 'Bars you move out of songs, kept for later'}</div></div></li>
   </ul>`;

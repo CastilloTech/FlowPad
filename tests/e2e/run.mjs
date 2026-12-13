@@ -29,26 +29,37 @@ const asFunction = (fn) => fn.toString().replace(/^async\s+(\w+)\s*\(/, 'async f
 /** One run of a scenario in a fresh browser: { skipped } or { ok: true } — or it throws. */
 async function runOnce(sc) {
   const page = await launch();
+  // a scenario stuck for good (a browser that stopped answering) fails instead of holding up the run
+  let timer;
+  const stuck = new Promise((_, no) => { timer = setTimeout(() => no(new Error(`stuck: no answer for ${STUCK_S}s`)), STUCK_S * 1000); });
   try {
-    await page.goto(url);
-    // a fresh profile sets up its storage first; wait for the library to appear
-    await page.eval(async () => { for (let i = 0; i < 80 && !document.querySelector('.row'); i++) await new Promise((r) => setTimeout(r, 100)); });
-    await page.eval(helpers);
-    let r = await page.eval(`(${asFunction(sc.run)})()`);
-    if (sc.after && !(r && r.skipped)) {
-      // the scenario reloaded the page (a second visit): carry on there
-      await sleep(2000);
-      await page.eval(helpers);
-      r = { ...r, ...(await page.eval(`(${asFunction(sc.after)})()`)) };
-    }
-    if (r && r.skipped) return { skipped: r.skipped };
-    if (process.env.E2E_VERBOSE) console.log(`  ${sc.name}:`, JSON.stringify(r));
-    sc.check(r, assert);
-    if (page.errors.length && !sc.allowErrors) throw new Error(`page errors:\n  ${page.errors.join('\n  ')}`);
-    return { ok: true };
+    return await Promise.race([stuck, runIn(page, sc)]);
   } finally {
+    clearTimeout(timer);
     await page.close();
   }
+}
+const STUCK_S = 180;
+/** The scenario itself, in a page that's open. */
+async function runIn(page, sc) {
+  await page.goto(url);
+  // a fresh profile sets up its storage first; wait for the library to appear
+  await page.eval(async () => { for (let i = 0; i < 80 && !document.querySelector('.row'); i++) await new Promise((r) => setTimeout(r, 100)); });
+  await page.eval(helpers);
+  const reloaded = sc.after && page.nextLoad(); // armed before the scenario reloads the page
+  let r = await page.eval(`(${asFunction(sc.run)})()`);
+  if (sc.after && !(r && r.skipped)) {
+    // the scenario reloaded the page (a second visit): carry on there once it has loaded and shows the library
+    await Promise.race([reloaded, sleep(15000)]);
+    await page.eval(async () => { for (let i = 0; i < 80 && !document.querySelector('.row'); i++) await new Promise((res) => setTimeout(res, 100)); });
+    await page.eval(helpers);
+    r = { ...r, ...(await page.eval(`(${asFunction(sc.after)})()`)) };
+  }
+  if (r && r.skipped) return { skipped: r.skipped };
+  if (process.env.E2E_VERBOSE) console.log(`  ${sc.name}:`, JSON.stringify(r));
+  sc.check(r, assert);
+  if (page.errors.length && !sc.allowErrors) throw new Error(`page errors:\n  ${page.errors.join('\n  ')}`);
+  return { ok: true };
 }
 const firstLines = (e, n) => String(e.stack || e).split('\n').slice(0, n).map((l) => `    ${l}`).join('\n');
 
@@ -73,15 +84,17 @@ async function runScenario(sc) {
     }
   }
 }
-// Scenarios without audio run several at once, each in its own browser (E2E_JOBS, default 4).
-// Audio ones then run one at a time: they measure timing in milliseconds, and a shared CPU skews it.
+// Scenarios without audio run E2E_JOBS at once (default 4), each in its own browser. Audio ones then
+// run one at a time, with the machine to themselves: they measure timing in milliseconds, and a shared
+// CPU skews it (tried beside the others: no faster, and less reliable).
+const started = Date.now();
 const all = scenarios.filter((s) => s.name.includes(filter));
 const jobs = Math.max(1, +process.env.E2E_JOBS || 4);
-const queue = all.filter((s) => !s.audio);
-await Promise.all(Array.from({ length: Math.min(jobs, queue.length) }, async () => { while (queue.length) await runScenario(queue.shift()); }));
+const rest = all.filter((s) => !s.audio);
+await Promise.all(Array.from({ length: Math.min(jobs, rest.length) }, async () => { while (rest.length) await runScenario(rest.shift()); }));
 for (const sc of all.filter((s) => s.audio)) await runScenario(sc);
 server.kill();
 await sleep(1500); // every browser of this run has closed: what was still locked when each one did can go now
 sweepProfiles(0);
-console.log(`\n${passed} passed${retried ? ` (${retried} on retry)` : ''}, ${failed} failed, ${skipped} skipped`);
+console.log(`\n${passed} passed${retried ? ` (${retried} on retry)` : ''}, ${failed} failed, ${skipped} skipped — ${Math.round((Date.now() - started) / 1000)}s`);
 process.exit(failed ? 1 : 0);

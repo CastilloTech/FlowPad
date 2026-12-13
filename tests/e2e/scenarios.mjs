@@ -7,7 +7,7 @@ export default [
     async run() {
       const { sleep, bars, steps, cell, type, drag, menu } = E2E;
       const out = {};
-      document.querySelector('.row').click(); await sleep(500);
+      await E2E.openSong(); await sleep(100);
       // a full bar at the end of the song
       document.querySelector('[data-a="add-bar"]').click(); await sleep(150);
       await type('a b c d e f g h i j k l m n o p');
@@ -68,7 +68,7 @@ export default [
     async run() {
       const { sleep, bars, steps } = E2E;
       if (!(await E2E.audioRuns())) return { skipped: 'audio clock does not run here' };
-      document.querySelector('.row').click(); await sleep(500);
+      await E2E.openSong(); await sleep(100);
       const ctx = FP.audio.ensure();
       const PHRASE = 'late night pen tight city lights glow', STEPS = [0, 2, 4, 6, 8, 10, 12, 14];
       let t0 = 0;
@@ -190,7 +190,7 @@ export default [
       const { sleep } = E2E;
       // Safari's audio session, stood in for: the app asks to play like a music app
       Object.defineProperty(navigator, 'audioSession', { value: { type: 'auto' }, configurable: true });
-      document.querySelector('.row').click(); await sleep(500);
+      await E2E.openSong(); await sleep(100);
       E2E.dock(/Beat/).click(); await sleep(300);
       const out = { accept: document.querySelector('#tfile').accept.split(',') };
       FP.audio.ensure();
@@ -217,7 +217,7 @@ export default [
     async run() {
       const { sleep } = E2E;
       if (!(await E2E.audioRuns())) return { skipped: 'audio clock does not run here' };
-      document.querySelector('.row').click(); await sleep(500);
+      await E2E.openSong(); await sleep(100);
       // 4 bars at 90 BPM, a kick on every beat
       const rate = 22050, dur = (4 * 240) / 90, off = new OfflineAudioContext(1, Math.ceil(dur * rate), rate);
       for (let b = 0; b < 16; b++) {
@@ -277,7 +277,7 @@ export default [
     async run() {
       const { sleep } = E2E;
       if (!(await E2E.audioRuns())) return { skipped: 'audio clock does not run here' };
-      document.querySelector('.row').click(); await sleep(500);
+      await E2E.openSong(); await sleep(100);
       const parts = [['pad', 4], ['verse', 8], ['hook', 8], ['verse', 8], ['hook', 8], ['pad', 4]];
       const bar = 240 / 90, beat = 60 / 90, rate = 22050;
       const off = new OfflineAudioContext(1, Math.ceil(40 * bar * rate), rate);
@@ -376,7 +376,7 @@ export default [
     async run() {
       const { sleep } = E2E;
       if (!(await E2E.audioRuns())) return { skipped: 'audio clock does not run here' };
-      document.querySelector('.row').click(); await sleep(500);
+      await E2E.openSong(); await sleep(100);
       // 24 bars at 120: 8 of kick + hats, 8 with a snare added, 8 like the first
       const bar = 240 / 120, rate = 22050, off = new OfflineAudioContext(1, Math.ceil(24 * bar * rate), rate);
       const hit = (type, freq, t, len, gain, f2) => { const o = off.createOscillator(), g = off.createGain(); o.type = type; o.frequency.setValueAtTime(freq, t); if (f2) o.frequency.exponentialRampToValueAtTime(f2, t + 0.12); g.gain.setValueAtTime(gain, t); g.gain.exponentialRampToValueAtTime(0.0005, t + len); o.connect(g).connect(off.destination); o.start(t); o.stop(t + len + 0.02); };
@@ -444,7 +444,7 @@ export default [
     async run() {
       const { sleep, bars, steps, type, menu } = E2E;
       if (!(await E2E.audioRuns())) return { skipped: 'audio clock does not run here' };
-      document.querySelector('.row').click(); await sleep(500);
+      await E2E.openSong(); await sleep(100);
       const out = {};
       // rests: a dot for each empty step in the line above the grid
       document.querySelector('[data-a="add-bar"]').click(); await sleep(150);
@@ -532,7 +532,7 @@ export default [
     async run() {
       const { sleep, bars, menu } = E2E;
       if (!(await E2E.audioRuns())) return { skipped: 'audio clock does not run here' };
-      document.querySelector('.row').click(); await sleep(500);
+      await E2E.openSong(); await sleep(100);
       const out = { barsBefore: bars().length };
       document.querySelector('[data-a="flow"]').click(); await sleep(400);
       const inp = () => document.querySelector('#fmin');
@@ -654,7 +654,7 @@ export default [
     async run() {
       const { sleep, bars, steps } = E2E;
       if (!(await E2E.audioRuns())) return { skipped: 'audio clock does not run here' };
-      document.querySelector('.row').click(); await sleep(500);
+      await E2E.openSong(); await sleep(100);
       const ctx = FP.audio.ensure(), lat = () => FP.audio.latency() + 0.02;
       // six syllables a bar, with a breath at the end of each (as a phrase ends)
       const A_WORDS = 'late night pen tight city', B_WORDS = 'city lights glow late night', EVEN = [0, 2, 4, 6, 8, 10];
@@ -785,7 +785,7 @@ export default [
     name: 'fit to the beat: a line’s stressed syllables onto the bar’s kicks and snares, words in order',
     async run() {
       const { sleep, bars, menu, type } = E2E;
-      document.querySelector('.row').click(); await sleep(500);
+      await E2E.openSong(); await sleep(100);
       document.querySelector('[data-a="add-bar"]').click(); await sleep(150);
       await type('never gonna stop until I make it to the top');
       document.querySelector('#cin').blur(); await sleep(300);
@@ -819,7 +819,7 @@ export default [
     allowErrors: true,
     async run() {
       const { sleep, bars, cell, type } = E2E;
-      document.querySelector('.row').click(); await sleep(500);
+      await E2E.openSong(); await sleep(100);
       cell(bars()[0], 1).click(); await sleep(80);
       await type('saved');
       // browser noise and a refused permission don't count
@@ -889,7 +889,7 @@ export default [
     name: 'rhymes: underlined across bars, selected word lights its rhymes, a tapped rhyme swaps in place',
     async run() {
       const { sleep, bars, steps, cell, type } = E2E;
-      document.querySelector('.row').click(); await sleep(500);
+      await E2E.openSong(); await sleep(100);
       // a new section, so the sample song's words don't join in
       document.querySelector('[data-a="add-sec"]').click(); await sleep(300);
       const f = document.querySelector('.sheet input'); f.value = 'Verse 3'; f.form.requestSubmit(); await sleep(300);
@@ -932,7 +932,7 @@ export default [
     name: 'rhymes: drag one from the strip onto a step, shifting or replacing; hold one in the panel to pin it',
     async run() {
       const { sleep, bars, steps, cell, type, drag } = E2E;
-      document.querySelector('.row').click(); await sleep(500);
+      await E2E.openSong(); await sleep(100);
       document.querySelector('[data-a="add-bar"]').click(); await sleep(150);
       await type('I take the money');
       document.querySelector('#cin').blur(); await sleep(200);
@@ -989,7 +989,7 @@ export default [
     async run() {
       const { sleep, bars, menu } = E2E;
       if (!(await E2E.audioRuns())) return { skipped: 'audio clock does not run here' };
-      document.querySelector('.row').click(); await sleep(600);
+      await E2E.openSong(); await sleep(200);
       document.querySelector('[data-a="fmenu"]').click(); await sleep(300);
       menu(/Hear all bars/).click(); await sleep(400);
       const out = { state: FP.audio.state(), button: document.querySelector('#dplay .dk-l').textContent };
@@ -1022,7 +1022,7 @@ export default [
     name: 'gestures: swipe a bar to delete / duplicate, swipe sheets and panels closed',
     async run() {
       const { sleep, bars, steps, swipe } = E2E;
-      document.querySelector('.row').click(); await sleep(500);
+      await E2E.openSong(); await sleep(100);
       const out = { bars: bars().length };
       const second = steps(bars()[1]);
       // swipe bar 2 left: deleted, with Undo in the message
@@ -1094,7 +1094,7 @@ export default [
     name: 'writing help: syllable target marks bars, stats, flows applied and saved',
     async run() {
       const { sleep, bars, steps } = E2E;
-      document.querySelector('.row').click(); await sleep(500);
+      await E2E.openSong(); await sleep(100);
       const out = {};
       // stats + a target of 10: the sample's 13- and 14-syllable bars are marked over, the 8s under
       document.querySelector('#stat').click(); await sleep(300);
@@ -1145,7 +1145,7 @@ export default [
       const { sleep, bars, steps, cell, type, menu } = E2E;
       const out = {};
       const versions = () => new Promise((r) => { const q = indexedDB.open('flowpad'); q.onsuccess = () => { const g = q.result.transaction('versions').objectStore('versions').getAll(); g.onsuccess = () => r(g.result.sort((a, b) => b.created - a.created)); }; });
-      const open = async () => { location.hash = '#/'; await sleep(500); document.querySelector('.row').click(); await sleep(600); };
+      const open = async () => { location.hash = '#/'; await sleep(500); await E2E.openSong(); await sleep(200); };
       // an editing session leaves a version behind
       await open();
       const original = steps(bars()[0]);
@@ -1206,7 +1206,7 @@ export default [
       out.create = [...document.querySelectorAll('.sheet .menu-i span')].map((x) => x.textContent);
       document.querySelector('.sheet [data-close]').click(); await sleep(300);
       out.rowSub = [...document.querySelectorAll('.list .row-s')].map((x) => x.textContent).find((x) => /folder/.test(x));
-      document.querySelector('.row').click(); await sleep(600);
+      await E2E.openSong(); await sleep(200);
       document.querySelector('[data-a="fdef"]').click(); await sleep(400);
       out.beatPanel = document.querySelector('.dk-p.on')?.textContent.trim();
       E2E.dock(/Takes/).click(); await sleep(400);
@@ -1240,7 +1240,7 @@ export default [
     async run() {
       const { sleep, bars, steps, menu } = E2E;
       const out = {};
-      document.querySelector('.row').click(); await sleep(600);
+      await E2E.openSong(); await sleep(200);
       const rhythm = async (i) => { bars()[i].querySelector('[data-a="bar-menu"]').click(); await sleep(300); menu(/Rhythm/).click(); await sleep(300); };
       const words = (b) => steps(b).split(' ').filter((x) => x !== '·').join(' ');
       // bar 1 to triplets: same words, same order, on a 12-step grid
@@ -1289,7 +1289,7 @@ export default [
     async run() {
       const { sleep, bars, steps, menu, type } = E2E;
       if (!(await E2E.audioRuns())) return { skipped: 'audio clock does not run here' };
-      document.querySelector('.row').click(); await sleep(600);
+      await E2E.openSong(); await sleep(200);
       const out = {};
       // a fresh bar at the end, tapped on the four beats
       document.querySelector('[data-a="add-bar"]').click(); await sleep(200);
@@ -1343,7 +1343,7 @@ export default [
     async run() {
       const { sleep, bars, menu, type } = E2E;
       const out = {};
-      document.querySelector('.row').click(); await sleep(1400);
+      await E2E.openSong(); await sleep(1000);
       out.noCoach = !document.querySelector('.coach'); // nothing pops up when a song opens
       // pocket check on: bars with stresses off the pocket get one chip, and it explains itself
       document.querySelector('[data-a="pocket"]').click(); await sleep(300);
@@ -1373,7 +1373,7 @@ export default [
       const d = document.documentElement;
       out.theme = { accent: d.dataset.accent, contrast: d.dataset.contrast, color: getComputedStyle(d).getPropertyValue('--accent').trim() };
       document.querySelector('.sheet [data-close]').click(); await sleep(300);
-      document.querySelector('.row').click(); await sleep(600);
+      await E2E.openSong(); await sleep(200);
       out.cellH = Math.round(document.querySelector('#lines .cell').getBoundingClientRect().height);
       return out;
     },
@@ -1397,7 +1397,7 @@ export default [
     async run() {
       const { sleep } = E2E;
       S.settings.typeBar = false; // the step box floating on its step (phones type in the typing bar)
-      document.querySelector('.row').click(); await sleep(500);
+      await E2E.openSong(); await sleep(100);
       const inp = () => document.querySelector('#cin');
       const type = (v) => { const t0 = performance.now(); inp().value = v; inp().dispatchEvent(new Event('input', { bubbles: true })); return performance.now() - t0; };
       const lines = ['Late night pen tight city lights glow', 'Every single syllable is counted in the flow', 'Kick on the one and the snare on the two', 'Every word I write is a window into you'];
@@ -1437,7 +1437,7 @@ export default [
       out.order = [...document.querySelectorAll('.sec-h')].map((h) => h.firstChild.textContent.trim());
       out.grid = document.querySelectorAll('.reps-grid i').length;
       // the welcome song's bars were already there: they don't count. Two new ones do.
-      document.querySelector('.row').click(); await sleep(500);
+      await E2E.openSong(); await sleep(100);
       const inp = () => document.querySelector('#cin');
       const type = (v) => { inp().value = v; inp().dispatchEvent(new Event('input', { bubbles: true })); };
       const enter = () => inp().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
@@ -1595,7 +1595,7 @@ export default [
       const song = S.files.find((f) => f.title === 'Late Night');
       out.cont0 = !!document.querySelector('.cont');
       // open a song, go back: Continue takes you there
-      document.querySelector('.row').click(); await sleep(600);
+      await E2E.openSong(); await sleep(200);
       location.hash = '#/'; await sleep(400);
       out.cont = document.querySelector('.cont')?.textContent.replace(/\s+/g, ' ').trim();
       document.querySelector('.cont').click(); await sleep(600);
@@ -1694,6 +1694,131 @@ export default [
       assert.ok(r.fitOn, 'fit to the beat is on by default');
       assert.equal(r.harvest, '2 lines copied to “Verse”, fitted to the beatUndo');
       assert.deepEqual(r.week, { title: 'Your week', days: 7, big: '2' });
+    },
+  },
+  {
+    name: 'workshop: today’s three drills, scoring as you write, XP and personal bests, a full session, crystal ranks, badges, bank a bar, a streak shield, backups',
+    async run() {
+      const { sleep } = E2E;
+      const out = {};
+      syl.online = false; // scored by spelling alone: the same every run
+      out.home = document.querySelector('[data-go="#/w"] .row-s')?.textContent;
+      location.hash = '#/w'; await sleep(500);
+      out.rank = document.querySelector('.wsr b')?.textContent;
+      out.today = document.querySelectorAll('.ws .list')[0].querySelectorAll('[data-a="wsd"]').length;
+      out.go = document.querySelector('[data-a="wsgo"]').textContent.trim();
+      const inp = () => document.querySelector('#din');
+      const enter = () => inp().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      const write = async (lines) => { for (const l of lines) { if (document.querySelector('.drl.done')) break; inp().value = l; enter(); await sleep(80); } await sleep(600); };
+      const BARS = ['Late night pen tight city lights glow', 'Every single syllable is counted in the flow', 'Kick on the one and the snare on the two', 'Every word I write is a window into you', 'Say it how I feel it let the rhythm take control', 'Pressure make a diamond every bar a piece of soul', 'Running through the city with the window rolled down low', 'Every little moment that I had I let it go', 'I been in the kitchen with the pressure and the heat', 'Ten toes down and I never miss a beat', 'Brick by brick I build it from the bottom of the street', 'Never take a seat until the story is complete'];
+
+      // Steady, from its skill: each bar checked as it lands; a backspace brings the last one back
+      const bars0 = barsToday();
+      document.querySelectorAll('[data-a="wsd"][data-id="steady"]')[document.querySelectorAll('[data-a="wsd"][data-id="steady"]').length - 1].click(); await sleep(300);
+      const target = +document.querySelector('.drl-seed').textContent.match(/\d+/)[0];
+      inp().value = 'zz'; enter(); await sleep(100);
+      out.live = document.querySelector('.drl-l').className;
+      inp().dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true })); await sleep(100);
+      out.back = { value: inp().value, lines: document.querySelectorAll('.drl-l').length };
+      inp().value = '';
+      await write(BARS);
+      out.steady = { done: !!document.querySelector('.drl.done'), score: +document.querySelector('.res-ring b').textContent, xp: document.querySelector('.res-xp b').textContent, pb: document.querySelector('.res-pb').textContent, best: S.ws.best.steady, bars: barsToday() - bars0, badges: Object.keys(S.ws.badges) };
+      out.target = target;
+      // a bar into the bank, tagged with its skill
+      const nb = S.bars.length;
+      document.querySelector('[data-bank="0"]').click(); await sleep(300);
+      out.bank = { added: S.bars.length - nb, tags: S.bars[S.bars.length - 1].tags, text: S.bars[S.bars.length - 1].text };
+      // the same drill again today: less XP
+      document.querySelector('#dagain').click(); await sleep(300);
+      await write(BARS);
+      out.again = document.querySelector('.res-xp span').textContent;
+      document.querySelector('#ddone').click(); await sleep(400);
+
+      // the rhyme chain: the clock starts with the first word; rhymes, slants and misses
+      const seeds = SEEDS.splice(0, SEEDS.length, 'night'); // one word to rhyme with, this time
+      runDrill(drill('chain')); await sleep(300);
+      SEEDS.splice(0, 1, ...seeds);
+      out.clock0 = document.querySelector('#dclk').textContent;
+      inp().value = 'light fight kite dog '; inp().dispatchEvent(new Event('input', { bubbles: true })); await sleep(1300);
+      out.chips = [...document.querySelectorAll('.drl-w')].map((c) => c.className.replace('drl-w ', ''));
+      out.ticking = document.querySelector('#dclk').textContent !== out.clock0;
+      document.querySelector('#dend').click(); await sleep(500);
+      out.chainDone = !!document.querySelector('.drl.done') && S.ws.runs.chain === 1;
+      drillOpen.close(); await sleep(400);
+
+      // today's session, from the big button: three drills, each leading to the next
+      const xp0 = totalXp();
+      document.querySelector('[data-a="wsgo"]').click(); await sleep(300);
+      for (let i = 0; i < 3; i++) {
+        const d = drillOpen && document.querySelector('.drl-tt b').textContent;
+        if (document.querySelector('.drl-chips') || DRILLS.find((x) => x.name === d).kind === 'chain') { inp().value = 'zz '; inp().dispatchEvent(new Event('input', { bubbles: true })); await sleep(100); document.querySelector('#dend').click(); await sleep(500); }
+        else await write(BARS);
+        const next = document.querySelector('#dnext');
+        if (next) { next.click(); await sleep(300); }
+      }
+      out.session = { banner: [...document.querySelectorAll('.res-up b')].map((b) => b.textContent), sessions: S.ws.sessions, shields: S.ws.shields, bonus: S.ws.bonus, gained: totalXp() - xp0 > 20, badge: !!S.ws.badges.session };
+      drillOpen.close(); await sleep(400);
+      out.after = { go: document.querySelector('[data-a="wsgo"]').textContent.trim(), disabled: document.querySelector('[data-a="wsgo"]').disabled, done: document.querySelectorAll('.wsd-done').length };
+      out.badgesShown = document.querySelectorAll('.bdg.on').length === Object.keys(S.ws.badges).length;
+
+      // ranks: more XP, a new crystal
+      S.ws.xp.rhyme = 500;
+      rerender(); await sleep(300);
+      out.rank2 = document.querySelector('.wsr b').textContent;
+      document.querySelector('[data-a="wsranks"]').click(); await sleep(300);
+      out.ranks = [...document.querySelectorAll('.ranks .row-t')].map((x) => x.textContent);
+      out.you = document.querySelector('.ranks .row.on .row-t')?.textContent;
+      closeAllSheets(); await sleep(300);
+
+      // a streak shield: yesterday missed, the two days before at the target
+      const t = repTarget(), d = (n) => addDays(dayKey(), n);
+      S.reps.days[d(-3)] = t; S.reps.days[d(-2)] = t; delete S.reps.days[d(-1)];
+      S.ws.shields = 1; delete S.ws.badges.shield;
+      out.streak0 = streak();
+      location.hash = '#/'; await sleep(500);
+      out.shield = { streak: streak(), shields: S.ws.shields, covered: !!S.ws.shielded[d(-1)], badge: !!S.ws.badges.shield, toast: document.querySelector('#toast').textContent };
+
+      // backups: the better of each side
+      const m = mergeWs({ ...wsNew(), xp: { rhyme: 10, flow: 90 }, best: { chain: 40 }, badges: { first: 1 } }, { xp: { rhyme: 70, flow: 5 }, best: { chain: 60, pocket: 30 }, badges: { flawless: 2 }, sessions: 3 });
+      out.merge = { xp: m.xp, best: m.best, badges: Object.keys(m.badges).sort(), sessions: m.sessions };
+      out.inBackup = !!backupData().workshop;
+      return out;
+    },
+    check(r, assert) {
+      assert.equal(r.home, 'Quartz · 0 of 3 drills today');
+      assert.equal(r.rank, 'Quartz');
+      assert.equal(r.today, 3);
+      assert.equal(r.go, 'Start today’s session');
+      assert.match(r.live, /drl-l (no|part)/, 'a 1-syllable bar is marked off target');
+      assert.deepEqual(r.back, { value: 'zz', lines: 0 });
+      assert.ok(r.steady.done);
+      assert.ok(r.steady.score > 0 && r.steady.score <= 100);
+      assert.match(r.steady.xp, /^\+\d+ XP$/);
+      assert.equal(r.steady.pb, 'Your first score on this one');
+      assert.equal(r.steady.best, r.steady.score);
+      assert.ok(r.steady.bars >= 8, 'drill bars count toward the rule of 100');
+      assert.ok(r.steady.badges.includes('first'));
+      assert.deepEqual(r.bank, { added: 1, tags: ['Flow'], text: 'Late night pen tight city lights glow' });
+      assert.match(r.again, /less for the same drill again today/);
+      assert.equal(r.clock0, '1:00');
+      assert.ok(r.ticking, 'the clock started with the first word');
+      assert.deepEqual(r.chips, ['ok', 'ok', 'ok', 'no']);
+      assert.ok(r.chainDone);
+      assert.ok(r.session.banner.includes('Session done'), JSON.stringify(r.session.banner));
+      assert.equal(r.session.sessions, 1);
+      assert.equal(r.session.shields, 1);
+      assert.equal(r.session.bonus, 20);
+      assert.ok(r.session.gained && r.session.badge);
+      assert.deepEqual(r.after, { go: 'Today’s session is done', disabled: true, done: 3 });
+      assert.ok(r.badgesShown);
+      assert.equal(r.rank2, 'Citrine');
+      assert.deepEqual(r.ranks, ['Quartz', 'Amethyst', 'Citrine', 'Topaz', 'Sapphire', 'Emerald', 'Ruby', 'Diamond']);
+      assert.equal(r.you, 'Citrine');
+      assert.equal(r.streak0, 0, 'yesterday missed: no streak');
+      assert.deepEqual({ ...r.shield, toast: undefined }, { streak: 3, shields: 0, covered: true, badge: true, toast: undefined });
+      assert.match(r.shield.toast, /Streak shield used/);
+      assert.deepEqual(r.merge, { xp: { rhyme: 70, flow: 90, range: 0 }, best: { chain: 60, pocket: 30 }, badges: ['first', 'flawless'], sessions: 3 });
+      assert.ok(r.inBackup);
     },
   },
 ];
