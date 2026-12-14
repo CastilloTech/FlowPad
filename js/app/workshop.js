@@ -1,25 +1,19 @@
 /* LosSoulx FlowPad — the Workshop: short drills that train one skill at a time, scored on this
- * device (no internet, no AI), with XP, crystal ranks, badges, personal bests and streak shields. */
+ * device (no internet, no AI), with XP, skill levels and personal bests. */
 'use strict';
 
 // =====================================================================
-// SKILLS, RANKS, LEVELS
+// SKILLS AND LEVELS
 // =====================================================================
 const SKILLS = [
   { id: 'rhyme', name: 'Rhyme', icon: 'rhyme', blurb: 'Find the sounds, stack them, go multi' },
   { id: 'flow', name: 'Flow', icon: 'flow', blurb: 'Sit in the pocket and control your density' },
   { id: 'range', name: 'Range', icon: 'sparkle', blurb: 'Fresh words, no crutches' },
 ];
-const SOON = [['Wordplay', 'Double meanings and punchlines'], ['Story', 'A whole story in four bars'], ['Delivery', 'Your takes, landed on the beat']];
-/** Overall ranks, by total XP: each a crystal, each its own colour. */
-const RANKS = [
-  ['Quartz', 0, '#c9d3e0'], ['Amethyst', 150, '#a77bff'], ['Citrine', 400, '#ffc83d'], ['Topaz', 800, '#ff9a3d'],
-  ['Sapphire', 1400, '#3d7bff'], ['Emerald', 2200, '#2fd47a'], ['Ruby', 3300, '#ff3d5e'], ['Diamond', 5000, '#bff4ff'],
-];
 /** XP a skill needs for levels 1–10. */
 const LEVELS = [0, 30, 80, 150, 250, 380, 550, 760, 1000, 1300];
 
-const wsNew = () => ({ id: 'workshop', xp: {}, bonus: 0, best: {}, runs: {}, badges: {}, days: {}, shields: 0, shielded: {}, sessions: 0, pbs: 0, drills: 0, today: null });
+const wsNew = () => ({ id: 'workshop', xp: {}, bonus: 0, best: {}, runs: {}, days: {}, shielded: {}, sessions: 0, pbs: 0, drills: 0, today: null });
 const saveWs = () => (S.ws.pending ? null : db.put('kv', S.ws)); // never over the saved one before it has loaded
 S.ws = S.ws || { ...wsNew(), pending: true }; // until the saved one loads
 const skill = (id) => SKILLS.find((s) => s.id === id);
@@ -36,13 +30,6 @@ function levelProgress(id) {
   const l = skillLevel(id), x = skillXp(id);
   return l >= LEVELS.length ? { level: l, have: 1, need: 0 } : { level: l, have: x - LEVELS[l - 1], need: LEVELS[l] - LEVELS[l - 1] };
 }
-function rankOf(xp = totalXp()) {
-  let i = 0;
-  while (i + 1 < RANKS.length && xp >= RANKS[i + 1][1]) i++;
-  const [name, min, color] = RANKS[i], next = RANKS[i + 1];
-  return { i, name, min, color, next: next ? { name: next[0], min: next[1], color: next[2] } : null };
-}
-const gem = (color, cls = '') => `<span class="gem ${cls}" style="--gem:${color}">${icon('gem')}</span>`;
 
 // ---------- a seeded pick: the same drills and word all day ----------
 const seedOf = (s) => [...s].reduce((a, c) => (Math.imul(a, 31) + c.charCodeAt(0)) >>> 0, 7);
@@ -130,8 +117,14 @@ const DRILLS = [
   {
     id: 'onesound', skill: 'rhyme', name: 'One sound', kind: 'bars',
     blurb: 'Every bar ends on the same sound — no repeats',
-    setup: (lv) => ({ seed: pickAny(SEEDS), bars: lv >= 7 ? 12 : lv >= 4 ? 8 : 6 }),
-    prompt: (s) => `Write ${s.bars} bars that all end on the sound of <b class="drl-seed">${esc(s.seed)}</b>. A different end word each time.`,
+    setup: (lv) => {
+      const bars = lv >= 7 ? 12 : lv >= 4 ? 8 : 6;
+      // half the time, the sound of a bar from your bank that has no rhyme partner yet: the drill writes its partners
+      const lone = soundGroups(S.bars).filter((g) => g.bars.length === 1 && syl.rhymeKey(g.word)).map((g) => g.bars[0]);
+      if (lone.length && Math.random() < 0.5) { const b = pickAny(lone); return { seed: syl.clean(lastWordOf(b.text)), from: b.text, bars }; }
+      return { seed: pickAny(SEEDS), bars };
+    },
+    prompt: (s) => `Write ${s.bars} bars that all end on the sound of <b class="drl-seed">${esc(s.seed)}</b>. A different end word each time.${s.from ? ` It’s from a bar in your bank — <i>“${esc(s.from)}”</i> — so these are its partners: bank the best ones and it can go in a verse.` : ''}`,
     live(text, s, lines, i) {
       const w = lastWordOf(text), m = rhymeMatch(w, s.seed);
       if (syl.clean(w) === syl.clean(s.seed)) return { mark: 'no', note: `Not “${w}” itself — a word that rhymes with it` };
@@ -280,54 +273,6 @@ function todayDrills() {
 }
 const doneToday = () => (S.ws.days[dayKey()] || { done: [] }).done;
 
-// =====================================================================
-// BADGES
-// =====================================================================
-const BADGES = [
-  ['first', 'First rep', 'Finish your first drill', (c) => c.ws.drills >= 1],
-  ['flawless', 'Flawless', 'Score 100 on a drill', (c) => c.res && c.res.score >= 100],
-  ['chain15', 'Chain reaction', '15 rhymes in one Rhyme chain', (c) => c.drill && c.drill.id === 'chain' && c.res.stats.rhymes >= 15],
-  ['multi3', 'Multi', 'Three multi-syllable rhymes in one drill', (c) => c.res && c.res.stats.multis >= 3],
-  ['session', 'Full session', 'Finish all three of today’s drills', (c) => c.ws.sessions >= 1],
-  ['session7', 'Seven sessions', 'Finish seven full sessions', (c) => c.ws.sessions >= 7],
-  ['pb10', 'Always better', 'Beat your best score 10 times', (c) => c.ws.pbs >= 10],
-  ['daily80', 'Word of the day', 'Score 80 or more on Word of the day', (c) => c.drill && c.drill.id === 'daily' && c.res.score >= 80],
-  ['level5', 'Halfway there', 'Get a skill to level 5', () => SKILLS.some((s) => skillLevel(s.id) >= 5)],
-  ['allround', 'All-rounder', 'Every skill at level 3', () => SKILLS.every((s) => skillLevel(s.id) >= 3)],
-  ['streak7', 'Seven days', 'Hit your bars-a-day target 7 days in a row', () => streak() >= 7],
-  ['shield', 'Shielded', 'A streak shield saved your streak', (c) => !!c.shieldUsed],
-  ['drills50', 'Fifty drills', 'Finish 50 drills', (c) => c.ws.drills >= 50],
-];
-/** Badges this moment earns (saved with the time they were earned). */
-function checkBadges(ctx) {
-  const ws = S.ws, got = [];
-  for (const [id, , , test] of BADGES) {
-    if (ws.badges[id]) continue;
-    let ok = false;
-    try { ok = !!test({ ws, ...ctx }); } catch (e) { ok = false; }
-    if (ok) { ws.badges[id] = Date.now(); got.push(id); }
-  }
-  return got;
-}
-const badge = (id) => BADGES.find((b) => b[0] === id);
-
-// =====================================================================
-// STREAK SHIELDS — a full session earns one (two at most). A day you miss your bars target, one
-// covers it, so the rule of 100 streak carries on. Spent on the next visit after the missed day.
-// =====================================================================
-function useShields() {
-  const ws = S.ws;
-  if (!ws || ws.pending || !ws.shields) return;
-  const t = repTarget(), gaps = [];
-  let k = addDays(dayKey(), -1);
-  while (barsOn(k) < t && !ws.shielded[k] && gaps.length < ws.shields) { gaps.push(k); k = addDays(k, -1); }
-  if (!gaps.length || (barsOn(k) < t && !ws.shielded[k])) return; // nothing to cover, or the streak had already ended
-  gaps.forEach((g) => { ws.shielded[g] = true; });
-  ws.shields -= gaps.length;
-  const got = checkBadges({ shieldUsed: true });
-  saveWs();
-  toast(`Streak shield used — your ${streak()}-day streak lives${got.length ? ' · new badge' : ''}`);
-}
 
 // =====================================================================
 // SCORING A RUN — XP (less for the same drill again today), personal bests, levels, the session
@@ -338,7 +283,7 @@ function award(d, res) {
   const factor = [1, 0.6, 0.3][again] ?? 0.15;
   const prev = ws.best[d.id], beat = prev != null && res.score > prev;
   const xp = Math.round((res.score / 4) * factor) + (beat ? 5 : 0);
-  const lvl0 = skillLevel(d.skill), rank0 = rankOf();
+  const lvl0 = skillLevel(d.skill);
   ws.xp[d.skill] = skillXp(d.skill) + xp;
   if (prev == null || res.score > prev) ws.best[d.id] = res.score;
   if (beat) ws.pbs = (ws.pbs || 0) + 1;
@@ -352,21 +297,20 @@ function award(d, res) {
     session = true;
     ws.sessions = (ws.sessions || 0) + 1;
     ws.bonus = (ws.bonus || 0) + 20;
-    ws.shields = Math.min(2, (ws.shields || 0) + 1);
   }
-  const lvl1 = skillLevel(d.skill), rank1 = rankOf();
-  const badges = checkBadges({ drill: d, res });
+  const lvl1 = skillLevel(d.skill);
   saveWs();
-  return { xp, factor, prev, beat, levelUp: lvl1 > lvl0 ? lvl1 : 0, rankUp: rank1.i > rank0.i ? rank1 : null, session, badges };
+  return { xp, factor, prev, beat, levelUp: lvl1 > lvl0 ? lvl1 : 0, session };
 }
 
 // =====================================================================
 // A DRILL, full screen: the prompt, numbered lines checked as you write, then the score
 // =====================================================================
 let drillOpen = null;
-function runDrill(d, { session = false } = {}) {
+/** opts: session (one of today's three) · spec (the setup, changed: a demo's beat or length) · demo (the song it's for). */
+function runDrill(d, { session = false, spec: over = null, demo = null } = {}) {
   if (drillOpen) drillOpen.close(false);
-  const sk = skill(d.skill), lv = skillLevel(d.skill), spec = d.setup(lv);
+  const sk = skill(d.skill), lv = skillLevel(d.skill), spec = { ...d.setup(lv), ...(over || {}) };
   const el = document.createElement('div');
   el.className = 'drl';
   el.setAttribute('role', 'dialog');
@@ -377,6 +321,7 @@ function runDrill(d, { session = false } = {}) {
       <span class="drl-clock" id="dclk"></span>
     </div>
     <div class="drl-body" id="dbody">
+      ${demo ? `<p class="drl-for">${icon('flow', 'sm')}For <b>${esc(demo.title)}</b></p>` : ''}
       <p class="drl-prompt">${d.prompt(spec)}</p>
       ${d.beat ? `<button class="btn drl-beat" id="dbeat">${icon('play', 'sm')}Play the beat</button>` : ''}
       <ol class="drl-lines" id="dlines"></ol>
@@ -502,24 +447,25 @@ function runDrill(d, { session = false } = {}) {
   }
 
   function showResult(res, a) {
-    const r = rankOf(), lp = levelProgress(d.skill), left = todayDrills().filter((x) => !doneToday().includes(x.id));
+    const lp = levelProgress(d.skill), left = todayDrills().filter((x) => !doneToday().includes(x.id));
     const nextUp = session && left[0];
     $d('#dclk').textContent = '';
     el.classList.add('done');
     $d('#dbody').innerHTML = `<div class="drl-res">
-      <div class="res-ring" style="--gem:${r.color};--p:${res.score}"><b>${res.score}</b><span>score</span></div>
+      <div class="res-ring" style="--gem:var(--accent);--p:${res.score}"><b>${res.score}</b><span>score</span></div>
       <p class="res-pb">${a.beat ? `${icon('sparkle', 'sm')}New best — up from ${a.prev}` : a.prev == null ? 'Your first score on this one' : `Your best: ${S.ws.best[d.id]}`}</p>
       <ul class="res-notes">${res.notes.filter(Boolean).map((n) => `<li>${esc(n)}</li>`).join('')}</ul>
       <div class="res-xp"><b>+${a.xp} XP</b><span>${esc(skill(d.skill).name)}${a.factor < 1 ? ' · less for the same drill again today' : ''}${a.beat ? ' · +5 for a new best' : ''}</span></div>
       <div class="res-lvl"><span>${esc(skill(d.skill).name)} · Level ${lp.level}</span><span class="reps-bar"><i style="width:${lp.need ? pct(lp.have / lp.need) : 100}%"></i></span></div>
       ${a.levelUp ? `<div class="res-up">${icon('sparkle')}<b>${esc(skill(d.skill).name)} level ${a.levelUp}</b><span>${a.levelUp >= 4 ? 'Harder drills from here' : 'Keep going'}</span></div>` : ''}
-      ${a.rankUp ? `<div class="res-up rank">${gem(a.rankUp.color, 'big')}<b>${esc(a.rankUp.name)}</b><span>Your new rank</span></div>` : ''}
-      ${a.session ? `<div class="res-up">${icon('shield')}<b>Session done</b><span>+20 XP and a streak shield (${S.ws.shields} of 2)</span></div>` : ''}
-      ${a.badges.length ? `<div class="sec-h">New badge${a.badges.length > 1 ? 's' : ''}</div><div class="wsb">${a.badges.map((id) => { const b = badge(id); return `<span class="bdg on">${gem(r.color)}<b>${esc(b[1])}</b><small>${esc(b[2])}</small></span>`; }).join('')}</div>` : ''}
+      ${a.session ? `<div class="res-up">${icon('check')}<b>Session done</b><span>+20 XP</span></div>` : ''}
+      ${demo && d.kind === 'bars' && lines.length ? `<button class="btn primary block drl-send" id="dsend">${icon('flow', 'sm')}Send these bars to ${esc(demo.title)}…</button>` : ''}
       ${d.kind === 'bars' ? `<div class="sec-h">Your bars</div><ul class="list res-bars">${lines.map((l, i) => `<li class="row"><span class="fm-n">${i + 1}</span><div class="row-main"><div class="row-t wrap">${esc(l)}</div></div><button class="icon-btn" data-bank="${i}" aria-label="Save bar ${i + 1} to the bar bank">${icon('bank')}</button></li>`).join('')}</ul>` : ''}
     </div>`;
     $d('.drl-foot').innerHTML = `<button class="btn" id="dagain">${icon('loop', 'sm')}Again</button>${nextUp ? `<button class="btn primary" id="dnext">Next: ${esc(nextUp.name)}</button>` : '<button class="btn primary" id="ddone">Done</button>'}`;
-    $d('#dagain').addEventListener('click', () => runDrill(d, { session }));
+    $d('#dagain').addEventListener('click', () => runDrill(d, { session, spec: over, demo }));
+    const send = $d('#dsend');
+    if (send) send.addEventListener('click', () => { const ls = [...lines]; close(); intoSection(ls, { title: `Into ${demo.title}`, only: demo }); });
     if (nextUp) $d('#dnext').addEventListener('click', () => runDrill(nextUp, { session: true }));
     else $d('#ddone').addEventListener('click', () => close());
     el.querySelectorAll('[data-bank]').forEach((b) => b.addEventListener('click', async () => {
@@ -533,8 +479,8 @@ function runDrill(d, { session = false } = {}) {
       buzz(8);
       toast('Saved to the bar bank');
     }));
-    // the moment: a level, a rank, a session or a badge gets a little more
-    const big = a.rankUp || a.levelUp || a.session || a.badges.length;
+    // the moment: a new level or a full session gets a little more
+    const big = a.levelUp || a.session;
     buzz(big ? [20, 50, 20, 50, 40] : 12);
     if (S.settings.sounds) audio.ui(big ? 'bar' : 'save');
   }
@@ -563,31 +509,19 @@ window.addEventListener('hashchange', () => { if (drillOpen) drillOpen.close(fal
 // =====================================================================
 // THE WORKSHOP PAGE
 // =====================================================================
-function rankCard() {
-  const xp = totalXp(), r = rankOf(xp), st = streak(), sh = S.ws.shields || 0;
-  const to = r.next ? pct((xp - r.min) / (r.next.min - r.min)) : 100;
-  return `<button class="wsr" data-a="wsranks" style="--gem:${r.color}" aria-label="Rank ${r.name}, ${xp} XP. See every rank.">
-    ${gem(r.color, 'big')}
-    <span class="wsr-m"><span class="wsr-t">Rank</span><b>${esc(r.name)}</b><span class="wsr-s">${xp.toLocaleString()} XP${r.next ? ` · ${(r.next.min - xp).toLocaleString()} to ${esc(r.next.name)}` : ' · the top'}</span>
-    <span class="reps-bar"><i style="width:${to}%;background:var(--gem)"></i></span>
-    <span class="wsr-s">${icon('flame', 'sm')}${st ? `${plural(st, 'day')} in a row` : 'No streak yet'} · ${icon('shield', 'sm')}${sh} shield${sh === 1 ? '' : 's'}</span></span>
-  </button>`;
-}
 function drillRow(d, done) {
   const best = S.ws.best[d.id], sk = skill(d.skill);
   return `<li class="row${done ? ' wsd-done' : ''}" data-a="wsd" data-id="${d.id}"><span class="row-ic accent">${icon(sk.icon)}</span><div class="row-main"><div class="row-t">${esc(d.name)}</div><div class="row-s">${esc(sk.name)} · ${esc(d.blurb)}${best != null ? ` · best ${best}` : ''}</div></div>${done ? `<span class="wsd-ck">${icon('check')}</span>` : `<span class="icon-btn" aria-hidden="true">${icon('play', 'sm')}</span>`}</li>`;
 }
 
 function Workshop() {
-  useShields();
-  setTop({ back: '#/', title: 'Workshop', sub: 'Drills, one skill at a time' });
+  setTop({ back: '#/', title: 'Workshop', sub: `${totalXp().toLocaleString()} XP · drills, one skill at a time` });
   const today = todayDrills(), done = doneToday(), n = today.filter((x) => done.includes(x.id)).length;
-  const got = BADGES.filter((b) => S.ws.badges[b[0]]).length, r = rankOf();
   view.innerHTML = `<div class="page no-tabs ws">
-    ${rankCard()}
     <div class="sec-h">Today <span class="count">${n} / 3</span><span class="grow"></span><span class="ws-word">Word: <b>${esc(dailyWord())}</b></span></div>
     <ul class="list">${today.map((d) => drillRow(d, done.includes(d.id))).join('')}</ul>
     <button class="btn primary block ws-go" data-a="wsgo" ${n >= 3 ? 'disabled' : ''}>${n >= 3 ? `${icon('check', 'sm')}Today’s session is done` : `${icon('play', 'sm')}${n ? `Continue · ${3 - n} left` : 'Start today’s session'}`}</button>
+    ${demoDrills()}
     <div class="sec-h">Skills</div>
     ${SKILLS.map((s) => { const lp = levelProgress(s.id); return `<div class="wsk">
       <div class="wsk-h"><span class="row-ic accent">${icon(s.icon)}</span><div class="grow"><b>${esc(s.name)}</b><span>${esc(s.blurb)}</span></div><span class="wsk-l">Lv <b>${lp.level}</b></span></div>
@@ -595,30 +529,36 @@ function Workshop() {
       <span class="wsk-x">${lp.need ? `${lp.have} / ${lp.need} XP to level ${lp.level + 1}` : 'Top level'}</span>
       <ul class="list">${DRILLS.filter((d) => d.skill === s.id).map((d) => drillRow(d, false)).join('')}</ul>
     </div>`; }).join('')}
-    <div class="sec-h">Coming with the coach</div>
-    <ul class="list ws-soon">${SOON.map(([t, s]) => `<li class="row"><span class="row-ic">${icon('lock')}</span><div class="row-main"><div class="row-t">${esc(t)}</div><div class="row-s">${esc(s)}</div></div></li>`).join('')}</ul>
-    <div class="sec-h">Badges <span class="count">${got} / ${BADGES.length}</span></div>
-    <div class="wsb">${BADGES.map(([id, name, how]) => `<button class="bdg${S.ws.badges[id] ? ' on' : ''}" data-a="wsbdg" data-id="${id}" aria-label="${esc(name)}: ${esc(how)}${S.ws.badges[id] ? ' — earned' : ''}">${S.ws.badges[id] ? gem(r.color) : `<span class="gem off">${icon('lock')}</span>`}<b>${esc(name)}</b><small>${esc(how)}</small></button>`).join('')}</div>
     <p class="src">Drills are scored on this device, from the syllables, stresses and rhyme sounds of what you write. Bars you write here count toward your rule of 100.</p>
   </div>`;
   VA.wsgo = () => { const left = todayDrills().filter((x) => !doneToday().includes(x.id)); if (left[0]) runDrill(left[0], { session: true }); };
   VA.wsd = (el) => { const d = drill(el.dataset.id); if (d) runDrill(d, { session: todayDrills().includes(d) }); };
-  VA.wsbdg = (el) => { const b = badge(el.dataset.id); if (b) toast(S.ws.badges[b[0]] ? `${b[1]} — earned ${ago(S.ws.badges[b[0]])}` : `${b[1]}: ${b[2]}`); };
-  VA.wsranks = () => {
-    const xp = totalXp();
-    sheet({
-      title: 'Ranks',
-      html: `<p class="msg">Every drill earns XP for its skill; a full session adds 20. Your rank comes from all of it.</p>
-        <ul class="list ranks">${RANKS.map(([name, min, color], i) => `<li class="row${rankOf(xp).i === i ? ' on' : ''}${xp >= min ? '' : ' dim'}">${gem(color)}<div class="row-main"><div class="row-t">${esc(name)}</div><div class="row-s">${min.toLocaleString()} XP</div></div>${rankOf(xp).i === i ? `<span class="stp st-done">You</span>` : ''}</li>`).join('')}</ul>`,
-    });
-  };
+  VA.wsdemo = (el) => { const x = demoDrillSpecs().find((y) => y.d.id === el.dataset.id); if (x) runDrill(x.d, { spec: x.spec, demo: x.f }); };
 }
 
-/** The home screen's way in: your rank and today's drills. */
+// ---------- for your demo: drills on its beat and at its length, the bars sent into it ----------
+const activeDemo = () => S.files.filter((f) => f.demo && statusOf(f) !== 'done').sort(byUpd)[0] || null;
+function demoDrillSpecs() {
+  const f = activeDemo();
+  if (!f) return [];
+  const out = [], p = pattern(f.beat.def);
+  // Pocket needs the demo's drum pattern (an imported beat with its drums off has none to score against)
+  if (!(f.track && !f.track.drums) && p && drumsOf(p).size) out.push({ f, d: drill('pocket'), spec: { pat: p.id, bpm: f.bpm }, why: `On its beat, ${p.name} at ${f.bpm} BPM` });
+  const ws = f.sheet.filter((r) => r.type === 'bar' && r.cells.some((c) => c.trim())).map((r) => syl.count(barView(r.cells).text));
+  const target = f.target || (ws.length ? Math.round(ws.reduce((a, n) => a + n, 0) / ws.length) : 12);
+  out.push({ f, d: drill('steady'), spec: { target: clamp(target, 6, 20) }, why: `${target} syllables a bar, its length` });
+  return out;
+}
+function demoDrills() {
+  const xs = demoDrillSpecs();
+  if (!xs.length) return '';
+  return `<div class="sec-h">For ${esc(xs[0].f.title)}</div><ul class="list">${xs.map((x) => `<li class="row" data-a="wsdemo" data-id="${x.d.id}"><span class="row-ic accent">${icon(skill(x.d.skill).icon)}</span><div class="row-main"><div class="row-t">${esc(x.d.name)}</div><div class="row-s">${esc(x.why)} · the bars can go straight into it</div></div><span class="icon-btn" aria-hidden="true">${icon('play', 'sm')}</span></li>`).join('')}</ul>`;
+}
+
+/** The home screen's way in: today's drills. */
 function workshopRow() {
-  useShields();
-  const r = rankOf(), n = todayDrills().filter((x) => doneToday().includes(x.id)).length;
-  return `<li class="row" data-go="#/w"><span class="row-ic">${gem(r.color)}</span><div class="row-main"><div class="row-t">Workshop</div><div class="row-s">${esc(r.name)} · ${n >= 3 ? 'today’s drills done ✓' : `${n} of 3 drills today`}</div></div></li>`;
+  const n = todayDrills().filter((x) => doneToday().includes(x.id)).length;
+  return `<li class="row" data-go="#/w"><span class="row-ic">${icon('sparkle')}</span><div class="row-main"><div class="row-t">Workshop</div><div class="row-s">${n >= 3 ? 'Today’s drills done ✓' : `${n} of 3 drills today`} · ${totalXp().toLocaleString()} XP</div></div></li>`;
 }
 
 /** A backup's Workshop merged into this one: the better of each. */
@@ -627,9 +567,8 @@ function mergeWs(a, b) {
   for (const s of SKILLS) m.xp[s.id] = Math.max(a.xp[s.id] || 0, (b.xp || {})[s.id] || 0);
   for (const [k, v] of Object.entries(b.best || {})) m.best[k] = Math.max(m.best[k] ?? 0, v);
   for (const [k, v] of Object.entries(b.runs || {})) m.runs[k] = Math.max(m.runs[k] || 0, v);
-  m.badges = { ...(b.badges || {}), ...a.badges };
   m.days = { ...(b.days || {}), ...a.days };
-  m.shielded = { ...(b.shielded || {}), ...a.shielded };
-  for (const k of ['bonus', 'shields', 'sessions', 'pbs', 'drills']) m[k] = Math.max(a[k] || 0, b[k] || 0);
+  m.shielded = { ...(b.shielded || {}), ...a.shielded }; // days covered by streak shields (from before they were retired)
+  for (const k of ['bonus', 'sessions', 'pbs', 'drills']) m[k] = Math.max(a[k] || 0, b[k] || 0);
   return m;
 }

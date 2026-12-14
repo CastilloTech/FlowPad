@@ -35,6 +35,8 @@ async function load() {
   S.bars = await db.all('bars');
   if (st) Object.assign(S.settings, st);
   S.projects = projects;
+  // the old "Scratchpad" (where new songs went) is now just Songs
+  for (const p of projects) if (!p.kind && p.name === 'Scratchpad') { p.name = 'Songs'; p.kind = 'songs'; db.put('projects', p); }
   S.folders = folders;
   S.files = files.map(normFile);
   S.patterns = patterns;

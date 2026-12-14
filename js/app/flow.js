@@ -14,13 +14,16 @@
 // lines above are numbered too. When you're done, the harvest: pick the lines that hit, copy them on.
 
 /** Open Flow mode on the editor `ed`. Returns { close }; onClose runs once it's closed. */
-function flowMode(ed, { syncTransport, stopPlayer, updateTransportUI, sayTake, onClose }) {
+function flowMode(ed, { syncTransport, stopPlayer, updateTransportUI, sayTake, onClose, at = null, goal = null }) {
   const { f, rows } = ed;
+  // into a section: its label row (it can move as bars go in above it, so kept as the row itself)
+  const sec = at != null && rows[at] && rows[at].type === 'label' ? rows[at] : null;
+  const secRange = () => { const a = rows.indexOf(sec); let z = a; while (z + 1 < rows.length && rows[z + 1].type !== 'label') z++; return [a, z]; };
   // written: bars put in the song · shown: lines on the page (a recorded Say it shows them first, writes them after)
   let written = 0, shown = 0, firstRow = -1, rhymeT = 0, rhymeReq = 0, lock = null, closed = false;
   // the beat plays underneath; if it wasn't playing, it stops again when you're done
   const wasPlaying = T.drums;
-  const canSay = FP.voice.supported();
+  const canSay = FP.voice.supported() && !sec; // Say it writes at the end of the song: not into a section
 
   const el = document.createElement('div');
   el.className = 'flowm';
@@ -38,7 +41,7 @@ function flowMode(ed, { syncTransport, stopPlayer, updateTransportUI, sayTake, o
     <div class="fm-day" id="fmday"></div>
     <div class="fm-hit" id="fmhit" role="status" aria-live="polite"></div>
     <div class="fm-page" id="fmpage">
-      <p class="fm-intro" id="fmintro">Write without stopping. <b>Enter</b> starts the next bar. Don’t fix anything — shape it after.${canSay ? ' Or tap the mic and rap it.' : ''}</p>
+      <p class="fm-intro" id="fmintro">${sec ? `Into <b>${esc(sec.text)}</b>: each line fills its next empty bar. ` : ''}Write without stopping. <b>Enter</b> starts the next bar. Don’t fix anything — shape it after.${canSay ? ' Or tap the mic and rap it.' : ''}</p>
       <div id="fmlines"></div>
       <div class="fm-cur" id="fmcur"><span class="fm-n" id="fmn" aria-hidden="true">1</span><textarea class="fm-in" id="fmin" rows="1" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="enter" placeholder="Type bar 1 here" aria-label="Bar 1: the line you're writing"></textarea></div>
       <p class="fm-note" id="fmnote" hidden></p>
@@ -88,6 +91,8 @@ function flowMode(ed, { syncTransport, stopPlayer, updateTransportUI, sayTake, o
   // today: the rule of 100 — bars written today (anywhere) against the daily target
   const GOALS = [null, { bars: 16 }, { bars: 32 }, { min: 10 }, { today: true }];
   let goalI = clamp(S.settings.flowGoal ?? 1, 0, GOALS.length - 1);
+  const STD = GOALS.length; // goals after these are this session's own: the bars a section still needs
+  if (goal) { GOALS.push({ bars: goal }); goalI = STD; }
   const t0 = Date.now();
   let wasMet = null, hitT = 0; // wasMet: null until the goal's first look, so one already reached doesn't announce itself
   const mmss = (ms) => { const sec = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`; };
@@ -128,8 +133,7 @@ function flowMode(ed, { syncTransport, stopPlayer, updateTransportUI, sayTake, o
   }
   $f('#fmgoal').addEventListener('click', () => {
     goalI = (goalI + 1) % GOALS.length;
-    S.settings.flowGoal = goalI;
-    saveSettings();
+    if (goalI < STD) { S.settings.flowGoal = goalI; saveSettings(); }
     wasMet = null;
     showGoal();
     if (!saying) inp.focus();
@@ -143,6 +147,7 @@ function flowMode(ed, { syncTransport, stopPlayer, updateTransportUI, sayTake, o
   // ----- writing -----
   /** Where this session's bars go: from the top of an empty song, or after a "Flow" label at the end. */
   function startHere() {
+    if (sec) { firstRow = rows.indexOf(sec) + 1; return; }
     if (!rows.some((r) => r.type === 'bar' && r.cells.some((c) => c.trim()))) {
       rows.length = 0; // an empty song: its blank bars make way
       ed.cur = null;
@@ -158,7 +163,20 @@ function flowMode(ed, { syncTransport, stopPlayer, updateTransportUI, sayTake, o
     const line = text.replace(/\s+/g, ' ').trim();
     if (!line) return;
     if (firstRow < 0) startHere();
-    rows.push(banked ? bankRow(banked) : { type: 'bar', cells: SH.spreadCells(line, 'even'), pat: null });
+    const row = banked ? bankRow(banked) : { type: 'bar', cells: SH.spreadCells(line, 'even'), pat: null };
+    if (sec) {
+      // the section's next empty bar, or a new one after its last bar
+      const [a, z] = secRange();
+      let i = -1;
+      for (let x = a + 1; x <= z; x++) if (rows[x].type === 'bar' && !rows[x].cells.some((c) => c.trim())) { i = x; break; }
+      if (i >= 0) rows[i] = row;
+      else {
+        i = z + 1;
+        while (i - 1 > a && rows[i - 1].type === 'blank') i--;
+        rows.splice(i, 0, row);
+        if (ed.cur && ed.cur.r >= i) ed.cur = { ...ed.cur, r: ed.cur.r + 1 };
+      }
+    } else rows.push(row);
     ed.commit();
     written++;
     showLine(line);
@@ -262,6 +280,7 @@ function flowMode(ed, { syncTransport, stopPlayer, updateTransportUI, sayTake, o
       if (!bar) return;
       if (inp.value.trim()) next();
       addLine(bar.text, bar);
+      bankUse(bar, f);
       keepInView();
       hideRhymes();
       inp.focus();
@@ -404,7 +423,8 @@ function flowMode(ed, { syncTransport, stopPlayer, updateTransportUI, sayTake, o
     if (ed.gone || !written) return;
     const b = ed.blkEl(firstRow);
     if (b) b.scrollIntoView({ block: 'start' });
-    if (written >= 2) harvestSheet(ed, firstRow, rows.length - 1, `${plural(written, 'bar')} written`);
+    const [ha, hz] = sec ? [rows.indexOf(sec) + 1, secRange()[1]] : [firstRow, rows.length - 1];
+    if (written >= 2) harvestSheet(ed, ha, hz, `${plural(written, 'bar')} written`);
     else toast(`${plural(written, 'bar')} written — shape it with the bar’s ⋯ → Rhythm`);
   }
   $f('#fmdone').addEventListener('click', close);
@@ -431,13 +451,21 @@ function harvestSheet(ed, a, z, title) {
       <div class="hv" id="hv">${lines.map((l, i) => `<button class="hv-l bline" data-i="${i}" aria-pressed="false">${l.html}${l.multi ? '<span class="hv-tag">multi</span>' : ''}</button>`).join('')}</div>
       <div class="hv-foot"><label class="hv-fit"><input type="checkbox" class="switch" id="hvfit" ${S.settings.harvestFit === false ? '' : 'checked'}><span>Fit to the beat <small>stressed syllables onto the kicks and snares</small></span></label>
       <p class="hv-n" id="hvn">Pick lines, then copy them to:</p>
-      <div class="sheet-actions"><button class="btn" data-a="hvbank" disabled>${icon('bank', 'sm')}Bar bank</button><button class="btn" data-a="hvhere" disabled>New section</button><button class="btn primary" data-a="hvnew" disabled>New song</button></div></div>`,
+      <div class="sheet-actions"><button class="btn" data-a="hvbank" disabled>${icon('bank', 'sm')}Bar bank</button><button class="btn" data-a="hvhere" disabled>New section</button><button class="btn primary" data-a="hvnew" disabled>New song</button></div>
+      <button class="btn block hv-into" data-a="hvinto" disabled>${icon('flow', 'sm')}Into a song’s section…</button></div>`,
     actions: {
       hvbank: async () => {
         const pick = chosen();
         sh.close();
-        for (const l of pick) await bankAdd(ed.rows[l.r].cells, ed.f);
+        // multi-syllable runs come tagged, so the bank sorts itself
+        for (const l of pick) { const b = await bankAdd(ed.rows[l.r].cells, ed.f); if (l.multi) { b.tags = ['Multi']; await saveNow('bars', b); } }
         toast(`${plural(pick.length, 'line')} saved to the bar bank`, { label: 'Open', fn: () => go('#/b') });
+      },
+      hvinto: () => {
+        const pick = chosen();
+        sh.close();
+        // fitted where they land, if the switch here says so
+        intoSection(pick.map((l) => l.text), { title: `${plural(pick.length, 'line')} into…`, fit: fit() });
       },
       hvhere: async () => {
         const pick = chosen();
@@ -484,7 +512,7 @@ function harvestSheet(ed, a, z, title) {
     b.setAttribute('aria-pressed', String(on));
     buzz(on ? 8 : 4);
     const n = picked.size;
-    sh.el.querySelectorAll('[data-a="hvbank"], [data-a="hvhere"], [data-a="hvnew"]').forEach((x) => { x.disabled = !n; });
+    sh.el.querySelectorAll('[data-a="hvbank"], [data-a="hvhere"], [data-a="hvnew"], [data-a="hvinto"]').forEach((x) => { x.disabled = !n; });
     sh.el.querySelector('#hvn').textContent = n ? `${plural(n, 'line')} picked — copy to:` : 'Pick lines, then copy them to:';
   });
 }

@@ -24,9 +24,8 @@ function Home() {
     <div class="qmode" id="qmode" hidden><button class="chip sm on" data-m="words" aria-pressed="true">Words</button><button class="chip sm" data-m="rhyme" aria-pressed="false">${icon('rhyme', 'sm')}Rhymes with</button></div>
     <div id="results"></div>
     <div id="home-main">
-      ${contCard()}
+      ${todayCard()}
       ${recapCard()}
-      ${repsCard()}
       ${recent.length ? `<div class="sec-h">Recent<span class="grow"></span><span class="stf" id="stf">${STATUSES.map(([k, l]) => `<button class="chip sm${S.homeStatus === k ? ' on' : ''}" data-st="${k}" aria-pressed="${S.homeStatus === k}">${l}</button>`).join('')}</span></div><ul class="list" id="songl"></ul>` : ''}
       <div class="sec-h">Your writing</div>
       ${writingRows()}
@@ -42,7 +41,7 @@ function Home() {
   const showSongs = () => {
     if (!songl) return;
     const list = S.homeStatus ? S.files.filter((f) => statusOf(f) === S.homeStatus).sort(byUpd) : recent;
-    songl.innerHTML = list.length ? list.map((f) => fileRow(f, { path: true })).join('') : `<li>${empty('file', 'None yet', `Set a song’s status from its ⋯ menu → Status.`)}</li>`;
+    songl.innerHTML = list.length ? list.map((f) => fileRow(f, { path: true })).join('') : `<li>${empty('file', 'None yet', S.homeStatus === 'done' ? 'A song is done when its ⋯ → Finish checklist is.' : 'Freewrites are ideas; songs are drafts until they’re done.')}</li>`;
   };
   if ($('#stf')) $('#stf').addEventListener('click', (e) => {
     const b = e.target.closest('[data-st]');
@@ -63,6 +62,7 @@ function Home() {
     title: 'Create',
     items: [
       { label: 'New song', icon: 'file', hint: 'Start writing now', onClick: quickFile },
+      { label: 'Demo song', icon: 'flow', hint: 'A beat and a shape — verses and hooks, filled from your bar bank', onClick: demoSetup },
       { label: 'Freewrite', icon: 'pen', hint: 'Write over the beat without stopping · saved in Freewrites', onClick: freewriteSetup },
       { label: 'New project', icon: 'project', hint: 'Album, mixtape, EP', onClick: newProject },
     ],

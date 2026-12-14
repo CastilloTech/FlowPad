@@ -35,7 +35,7 @@ function countBars(n) {
 function streak() {
   const t = repTarget();
   let k = dayKey(), n = 0;
-  const met = (d) => barsOn(d) >= t || !!(S.ws && S.ws.shielded && S.ws.shielded[d]); // a streak shield covers a missed day
+  const met = (d) => barsOn(d) >= t || !!(S.ws && S.ws.shielded && S.ws.shielded[d]); // a day a streak shield covered (they're retired; the days they saved stay saved)
   if (!met(k)) k = addDays(k, -1);
   while (met(k)) { n++; k = addDays(k, -1); }
   return n;
@@ -127,6 +127,68 @@ async function bankRemove(id) {
 /** A bar from the bank as a row of a song (already counted: it was written once). */
 const bankRow = (b) => ({ type: 'bar', cells: [...b.cells], pat: null, c: 1 });
 
+// ---------- where a banked bar went: the songs it's in now ----------
+const sameLine = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
+/** The songs a banked bar was put into that still have it, word for word (reworked or deleted: it's free again). */
+function bankUses(b) {
+  return [...new Set(b.uses || [])].map(file).filter((f) => f && f.text.split('\n').some((l) => sameLine(l, b.text)));
+}
+const bankUnused = (b) => !bankUses(b).length;
+/** Bar b went into song f. */
+async function bankUse(b, f) {
+  if (!b || !f || (b.uses || []).includes(f.id)) return;
+  b.uses = [...(b.uses || []), f.id];
+  await saveNow('bars', b);
+}
+
+// ---------- which banked bars fit where: by rhyme, then by length ----------
+/**
+ * How banked bar b fits after a line ending on `prev` in a song aiming at `target` syllables a bar:
+ * m 2 = rhymes, 1 = slant; off = syllables from the target. Higher score fits better.
+ */
+function bankFit(b, prev, target) {
+  const lw = lastWordOf(b.text), n = syl.count(b.text);
+  const m = prev && lw ? rhymeMatch(lw, prev) : 0;
+  const off = target ? Math.abs(n - target) : 0;
+  return { m, n, off, lw, score: m * 10 + (target ? (off <= 1 ? 3 : -Math.min(off, 6)) : 0) + (bankUnused(b) ? 1 : 0) };
+}
+/** Bars grouped by the sound they end on (each group rhymes with its first bar); biggest first. */
+function soundGroups(list) {
+  const groups = [];
+  for (const b of list) {
+    const lw = lastWordOf(b.text);
+    if (!lw) continue;
+    const g = groups.find((x) => syl.clean(x.word) === syl.clean(lw) || rhymeMatch(x.word, lw) === 2);
+    if (g) g.bars.push(b); else groups.push({ word: lw, bars: [b] });
+  }
+  for (const g of groups) g.words = [...new Set(g.bars.map((b) => syl.clean(lastWordOf(b.text))))];
+  return groups.sort((a, b) => b.bars.length - a.bars.length);
+}
+/**
+ * n bars to fill a section with, in rhyming pairs: the unused ones first, from the biggest sound
+ * groups down (a hook takes Hook-tagged bars first). Bars already in the song are left out.
+ */
+function bankPairs(n, { f = null, hook = false, target = null } = {}) {
+  const inSong = (b) => f && f.text.split('\n').some((l) => sameLine(l, b.text));
+  let pool = S.bars.filter((b) => !inSong(b));
+  const fresh = pool.filter(bankUnused);
+  if (fresh.length >= Math.min(n, 2)) pool = fresh;
+  if (hook) { const h = pool.filter((b) => (b.tags || []).includes('Hook')); if (h.length) pool = h; }
+  // the song's length: bars within 3 syllables of its target, when there are enough of them
+  if (target) {
+    const near = pool.filter((b) => Math.abs(syl.count(b.text) - target) <= 3);
+    if (near.length >= Math.min(n, 2)) pool = near;
+    pool = [...pool].sort((a, b) => Math.abs(syl.count(a.text) - target) - Math.abs(syl.count(b.text) - target));
+  }
+  const out = [], rest = [];
+  for (const g of soundGroups(pool)) {
+    const even = g.bars.length - (g.bars.length % 2);
+    out.push(...g.bars.slice(0, even));
+    rest.push(...g.bars.slice(even));
+  }
+  return [...out, ...rest].slice(0, n);
+}
+
 /** A song's text and per-bar beats, from its rows (what the editor does as you type). */
 function syncSheet(f) {
   const bars = {};
@@ -141,27 +203,197 @@ const hl = (text, q) => {
   const i = q ? text.toLowerCase().indexOf(q) : -1;
   return i < 0 ? esc(text) : `${esc(text.slice(0, i))}<mark>${esc(text.slice(i, i + q.length))}</mark>${esc(text.slice(i + q.length))}`;
 };
-function bankItem(b, q = '') {
-  const sub = [b.fileTitle && `from ${b.fileTitle}`, plural(syl.count(b.text), 'syllable'), ago(b.created)].filter(Boolean).join(' · ');
+/** Where a banked bar is now: "in Song" (and how many more), or unused. */
+function usedNote(b) {
+  const u = bankUses(b);
+  return u.length ? `in ${u[0].title}${u.length > 1 ? ` +${u.length - 1}` : ''}` : '';
+}
+// ---------- a banked bar's grid: its syllables on their steps, stresses lit, a beat's drums under them ----------
+/** The pattern a banked bar is shown against: the one picked last, else the first. */
+const bankPat = () => pattern(S.settings.bankPat) || patternsSorted().find((p) => p.id !== 'p-blank') || patternsSorted()[0];
+// ---------- rhyme colours: banked bars that rhyme with each other share one, as in the editor ----------
+let rcMemo = { key: '', map: new Map() };
+function bankColors() {
+  const key = `${S.bars.length}:${S.bars.reduce((a, b) => a + b.text.length, 0)}:${S.bars.length ? S.bars[S.bars.length - 1].id : ''}`;
+  if (rcMemo.key !== key) {
+    const map = new Map();
+    soundGroups(S.bars).filter((g) => g.bars.length >= 2).forEach((g, i) => g.bars.forEach((b) => map.set(b.id, i % 6)));
+    rcMemo = { key, map };
+  }
+  return rcMemo.map;
+}
+/** The steps of a bar's last word (the syllables that rhyme). */
+function endSteps(cells) {
+  let k = cells.length - 1;
+  while (k >= 0 && !cells[k].trim()) k--;
+  const out = [];
+  if (k < 0) return out;
+  out.push(k);
+  for (let j = k - 1; j >= 0; j--) { if (!cells[j].trim()) continue; if (/-$/.test(cells[j].trim())) out.push(j); else break; }
+  return out;
+}
+function bankGrid(b, p = bankPat(), big = false) {
+  const N = b.cells.length, v = barView(b.cells), st = p && p.steps;
+  const rc = bankColors().get(b.id), end = rc != null ? new Set(endSteps(b.cells)) : null;
+  // drum hits under step k: any of the 16ths it covers (patterns are 16 steps)
+  const has = (k, ...ts) => st && ts.some((t) => st[t] && range(16).some((x) => Math.floor((x * N) / 16) === k && st[t][x]));
+  return `<div class="bgrid bk-grid${big ? ' big' : ''}" data-n="${N}" aria-hidden="true">${range(N).map((k) => {
+    const raw = (b.cells[k] || '').trim(), cont = /\S-$/.test(raw);
+    return `<div class="cell ${k % (N / 4) === 0 ? 'b' : ''}${end && end.has(k) ? ' rh' : ''}" data-k="${k}"${end && end.has(k) ? ` style="--rc:var(--r${rc})"` : ''}><span class="dr">${has(k, 'kick') ? '<i class="k"></i>' : ''}${has(k, 'snare', 'clap') ? '<i class="s"></i>' : ''}${has(k, 'hat', 'open') ? '<i class="h"></i>' : ''}</span><span class="ct ${v.cls[k] || ''}">${esc(cont ? raw.slice(0, -1) : raw)}${cont ? '<i class="hy">-</i>' : ''}</span></div>`;
+  }).join('')}</div>`;
+}
+/** Hear a banked bar: twice over a pattern, its syllables as blips, the step lit as it plays. */
+function hearBank(b, p, gridEl, onEnd) {
+  const N = b.cells.length, v = barView(b.cells);
+  const cells = gridEl ? [...gridEl.children] : [];
+  audio.play({
+    kind: 'bar', bpm: (p && p.bpm) || S.settings.bpm || 90, swing: 0, stepsPerBeat: 4, stepsPerBar: 16, bars: 2, loop: false, click: !p,
+    getBar: p ? () => p.steps : null,
+    words: (bar, t, barDur) => b.cells.forEach((c, k) => { if (c.trim()) audio.blipAt(t + (k / N) * barDur, v.cls[k] === 's1'); }),
+    onStep: (bar, k) => { if (bar < 0) return; const at = Math.floor((k * N) / 16); cells.forEach((c, i) => c.classList.toggle('now', i === at)); },
+    onStop: () => { cells.forEach((c) => c.classList.remove('now')); if (onEnd) onEnd(); },
+  });
+}
+/** A banked bar's grid, big: against any of your patterns, and played. */
+function bankGridSheet(b) {
+  let p = bankPat(), playing = false;
+  const pats = patternsSorted().filter((x) => x.id !== 'p-blank');
+  const sh = sheet({
+    title: b.text.length > 40 ? `${b.text.slice(0, 40).trim()}…` : b.text,
+    cls: 'bkgs',
+    html: `<p class="msg">${esc([plural(syl.count(b.text), 'syllable'), b.cells.length === 16 ? '16 steps' : b.cells.length === 12 ? 'triplets' : 'fast triplets', usedNote(b) || (b.fileTitle ? `from ${b.fileTitle}` : '')].filter(Boolean).join(' · '))}</p>
+      <div id="bkgg"></div>
+      <div class="chips scroll" id="bkgp">${pats.map((x) => `<button class="chip sm" data-pat="${x.id}">${icon('drum', 'sm')}${esc(x.name)}</button>`).join('')}</div>
+      <div class="sheet-actions"><button class="btn" data-a="bkgedit">${icon('edit', 'sm')}Edit words</button><button class="btn primary" data-a="bkgplay">${icon('play', 'sm')}Hear it</button></div>`,
+    actions: {
+      bkgplay: (btn) => {
+        if (playing) { audio.stop(); return; }
+        playing = true;
+        btn.innerHTML = `${icon('stop', 'sm')}Stop`;
+        hearBank(b, p, $('#bkgg .bgrid', sh.el), () => { playing = false; if (btn.isConnected) btn.innerHTML = `${icon('play', 'sm')}Hear it`; });
+      },
+      bkgedit: async () => {
+        sh.close();
+        const v = await ask({ title: 'Edit bar', value: b.text });
+        if (!v || v === b.text) return;
+        b.cells = SH.spreadCells(v, 'even');
+        b.text = barView(b.cells).text;
+        await saveNow('bars', b);
+        rerender();
+      },
+    },
+  });
+  const draw = () => {
+    $('#bkgg', sh.el).innerHTML = bankGrid(b, p, true);
+    $$('#bkgp [data-pat]', sh.el).forEach((c) => { const on = p && c.dataset.pat === p.id; c.classList.toggle('on', on); c.setAttribute('aria-pressed', String(on)); });
+  };
+  $('#bkgp', sh.el).addEventListener('click', (e) => {
+    const c = e.target.closest('[data-pat]');
+    if (!c) return;
+    p = pattern(c.dataset.pat);
+    S.settings.bankPat = p.id;
+    saveSettings();
+    if (playing) audio.stop();
+    buzz(6);
+    draw();
+  });
+  sh.onclose = () => { if (playing) audio.stop(); };
+  draw();
+}
+
+function bankItem(b, q = '', pick = null) {
+  const used = usedNote(b);
+  const sub = [used || (b.fileTitle && `from ${b.fileTitle}`), plural(syl.count(b.text), 'syllable'), ago(b.created)].filter(Boolean).join(' · ');
   const tags = (b.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join('');
-  return `<li class="row" data-a="bk" data-id="${b.id}"><span class="row-ic">${icon('bank')}</span><div class="row-main"><div class="row-t wrap">${hl(b.text, q)}</div><div class="row-s">${tags}${esc(sub)}</div></div><span class="icon-btn" aria-hidden="true">${icon('more')}</span></li>`;
+  // picking several: the row toggles instead of opening its menu
+  const grid = S.settings.bankGrids ? bankGrid(b) : ''; // Grids on: each bar's steps under its words
+  if (pick) return `<li class="row bk-pk${pick.has(b.id) ? ' on' : ''}" data-pk="${b.id}" aria-pressed="${pick.has(b.id)}"><span class="row-ic">${icon(pick.has(b.id) ? 'check' : 'bank')}</span><div class="row-main"><div class="row-t wrap">${hl(b.text, q)}</div><div class="row-s">${tags}${esc(sub)}</div>${grid}</div></li>`;
+  const rc = bankColors().get(b.id);
+  return `<li class="row${used ? ' used' : ''}${rc != null ? ' rc' : ''}" data-a="bk" data-id="${b.id}"${rc != null ? ` style="--rc:var(--r${rc})"` : ''}><span class="row-ic">${icon(used ? 'check' : 'bank')}</span><div class="row-main"><div class="row-t wrap">${hl(b.text, q)}</div><div class="row-s">${tags}${esc(sub)}</div>${grid}</div><span class="icon-btn" aria-hidden="true">${icon('more')}</span></li>`;
+}
+
+// ---------- the bank's views and orders ----------
+const BANK_VIEWS = [['list', 'All bars'], ['sound', 'By sound'], ['tag', 'By tag'], ['song', 'By song']];
+const BANK_SORTS = [['new', 'Newest'], ['old', 'Oldest'], ['short', 'Shortest'], ['long', 'Longest']];
+function bankOrder(list) {
+  const k = S.settings.bankSort || 'new', n = (b) => syl.count(b.text);
+  const by = { new: (a, b) => (b.created || 0) - (a.created || 0), old: (a, b) => (a.created || 0) - (b.created || 0), short: (a, b) => n(a) - n(b), long: (a, b) => n(b) - n(a) }[k];
+  return [...list].sort(by);
+}
+/** Bars into groups for a view: [{ title, sub, bars, verse }] (verse: a Build verse button). */
+function bankGroups(view, hits) {
+  if (view === 'sound') {
+    return soundGroups(hits).filter((g) => g.bars.length >= 2).map((g) => ({ title: `${g.words.slice(0, 4).join(' · ')}${g.words.length > 4 ? ' …' : ''}`, mono: true, bars: bankOrder(g.bars), verse: true, rc: bankColors().get(g.bars[0].id) }));
+  }
+  if (view === 'tag') {
+    const out = tagsUsed().map((t) => ({ title: t, bars: bankOrder(hits.filter((b) => (b.tags || []).includes(t))), verse: true })).filter((g) => g.bars.length);
+    const none = hits.filter((b) => !(b.tags || []).length);
+    if (none.length) out.push({ title: 'No tag yet', bars: bankOrder(none) });
+    return out;
+  }
+  // by song: where each bar is now (in a song) — then the ones waiting for one
+  const m = new Map();
+  for (const b of hits) { const u = bankUses(b)[0]; const k = u ? u.id : ''; if (!m.has(k)) m.set(k, { title: u ? `In ${u.title}` : 'Not in a song yet', bars: [], go: u ? u.id : null, verse: !u }); m.get(k).bars.push(b); }
+  return [...m.values()].map((g) => ({ ...g, bars: bankOrder(g.bars) })).sort((a, b) => (a.go ? 1 : 0) - (b.go ? 1 : 0) || b.bars.length - a.bars.length);
 }
 
 function BarBank() {
-  setTop({ back: '#/', title: 'Bar bank', sub: plural(S.bars.length, 'bar') });
-  view.innerHTML = `<div class="page no-tabs">
+  const nUnused = S.bars.filter(bankUnused).length;
+  setTop({ back: '#/', title: 'Bar bank', sub: `${plural(S.bars.length, 'bar')}${S.bars.length ? ` · ${nUnused} unused` : ''}` });
+  if (!BANK_VIEWS.some(([k]) => k === S.bankView)) S.bankView = 'list';
+  const sortName = () => BANK_SORTS.find(([k]) => k === (S.settings.bankSort || 'new'))[1];
+  view.innerHTML = `<div class="page no-tabs bkp">
     ${S.bars.length
-      ? `<label class="search sm">${icon('search')}<input id="bq" type="search" placeholder="Search your bars" autocomplete="off" aria-label="Search your bars"></label>${tagsUsed().length ? `<div class="chips tagf" id="tagf">${tagsUsed().map((t) => `<button class="chip sm" data-tag="${esc(t)}" aria-pressed="false">${esc(t)}</button>`).join('')}</div>` : ''}<ul class="list" id="bl"></ul>`
+      ? `<label class="search sm">${icon('search')}<input id="bq" type="search" placeholder="Search your bars" autocomplete="off" aria-label="Search your bars"></label>
+        <div class="chips scroll bkv" id="bkv">${BANK_VIEWS.map(([k, l]) => `<button class="chip sm${S.bankView === k ? ' on' : ''}" data-view="${k}" aria-pressed="${S.bankView === k}">${k === 'sound' ? icon('rhyme', 'sm') : ''}${l}</button>`).join('')}</div>
+        <div class="chips bkv bko"><button class="chip sm" id="bks" aria-label="Order">${icon('flow', 'sm')}<span>${sortName()}</span></button><button class="chip sm${S.settings.bankUnused ? ' on' : ''}" id="bku" aria-pressed="${!!S.settings.bankUnused}">Unused only</button><button class="chip sm${S.settings.bankGrids ? ' on' : ''}" id="bkgr" aria-pressed="${!!S.settings.bankGrids}">${icon('drum', 'sm')}Grids</button><span class="grow"></span><button class="chip sm" id="bksel" aria-pressed="false">Select</button></div>
+        ${tagsUsed().length ? `<div class="chips tagf" id="tagf">${tagsUsed().map((t) => `<button class="chip sm" data-tag="${esc(t)}" aria-pressed="false">${esc(t)}</button>`).join('')}</div>` : ''}<div id="bgs"></div><ul class="list" id="bl"></ul>
+        <div class="bk-act" id="bkact" hidden><span id="bkn"></span><span class="grow"></span><button class="btn sm" data-a="bkstag">${icon('sparkle', 'sm')}Tag</button><button class="btn sm" data-a="bksverse">${icon('plus', 'sm')}Verse</button><button class="btn sm danger" data-a="bksdel">${icon('trash', 'sm')}Delete</button></div>`
       : empty('bank', 'No bars banked yet', 'In a song, tap a bar’s ⋯ and pick Move to bar bank. After a freewrite, the lines you pick can go here too.')}
   </div>`;
-  const list = $('#bl'), q = $('#bq');
+  const list = $('#bl'), q = $('#bq'), gs = $('#bgs');
   if (!list) return;
+  let groups = [], tag = null, pick = null; // pick: the ids picked, while selecting
   const show = () => {
     const s = q.value.trim().toLowerCase();
-    const hits = bankSorted().filter((b) => (!tag || (b.tags || []).includes(tag)) && (!s || `${b.text}\n${b.fileTitle}\n${(b.tags || []).join(' ')}`.toLowerCase().includes(s)));
-    list.innerHTML = hits.length ? hits.map((b) => bankItem(b, s)).join('') : `<li>${empty('search', 'No matches', 'Try another word.')}</li>`;
+    const hits = bankOrder(S.bars).filter((b) => (!tag || (b.tags || []).includes(tag)) && (!S.settings.bankUnused || bankUnused(b)) && (!s || `${b.text}\n${b.fileTitle}\n${(b.tags || []).join(' ')}`.toLowerCase().includes(s)));
+    if (pick) { $('#bkact').hidden = false; $('#bkn').textContent = `${pick.size} picked`; $$('#bkact .btn').forEach((x) => { x.disabled = !pick.size; }); } else $('#bkact').hidden = true;
+    if (S.bankView === 'list') {
+      gs.innerHTML = '';
+      list.innerHTML = hits.length ? hits.map((b) => bankItem(b, s, pick)).join('') : `<li>${empty('search', 'No matches', 'Try another word.')}</li>`;
+      return;
+    }
+    groups = bankGroups(S.bankView, hits);
+    list.innerHTML = '';
+    const head = (g, i) => `<div class="sec-h bkg-h"${g.rc != null ? ` style="--rc:var(--r${g.rc})"` : ''}>${g.rc != null ? '<i class="bkg-dot"></i>' : ''}<span class="${g.mono ? 'bkg-w' : 'bkg-t'}">${esc(g.title)}</span> <span class="count">${g.bars.length}</span><span class="grow"></span>${g.go ? `<button class="btn sm" data-go="#/e/${g.go}">${icon('file', 'sm')}Open</button>` : ''}${g.verse && g.bars.length >= 2 && !pick ? `<button class="btn sm" data-a="bkverse" data-g="${i}">${icon('plus', 'sm')}Build verse</button>` : ''}</div>`;
+    const alone = S.bankView === 'sound' ? soundGroups(hits).filter((g) => g.bars.length < 2).length : 0;
+    gs.innerHTML = (groups.length
+      ? groups.map((g, i) => `${head(g, i)}<ul class="list">${g.bars.map((b) => bankItem(b, s, pick)).join('')}</ul>`).join('')
+      : S.bankView === 'sound' ? empty('rhyme', 'No rhyming bars yet', 'Bars that end on the same sound group up here. Bank a few more and they’ll pair up.') : empty('search', 'No matches', 'Try another word.'))
+      + (alone ? `<p class="msg bkg-n">${plural(alone, 'bar')} with no rhyme partner yet — a freewrite on its sound finds one.</p>` : '');
   };
-  let tag = null;
+  VA.bkverse = (el) => { const g = groups[+el.dataset.g]; if (g) buildVerse(g.bars); };
+  // ----- picking several: tag them, make a verse of them, or delete them -----
+  const picked = () => S.bars.filter((b) => pick && pick.has(b.id));
+  const endPick = () => { pick = null; const b = $('#bksel'); b.classList.remove('on'); b.setAttribute('aria-pressed', 'false'); b.textContent = 'Select'; show(); };
+  $('.bkp').addEventListener('click', (e) => {
+    const r = pick && e.target.closest('[data-pk]');
+    if (!r) return;
+    const id = r.dataset.pk;
+    if (pick.has(id)) pick.delete(id); else pick.add(id);
+    buzz(6);
+    show();
+  });
+  VA.bkstag = () => bulkTags(picked(), () => { endPick(); rerender(); });
+  VA.bksverse = () => { const bs = picked(); if (bs.length) buildVerse(bs); };
+  VA.bksdel = async () => {
+    const bs = picked();
+    if (!bs.length) return;
+    for (const b of bs) await bankRemove(b.id);
+    pick = null;
+    rerender();
+    toast(`${plural(bs.length, 'bar')} deleted`, { label: 'Undo', fn: async () => { for (const b of bs) { S.bars.push(b); await db.put('bars', b); } rerender(); } });
+  };
   const tf = $('#tagf');
   if (tf) tf.addEventListener('click', (e) => {
     const b = e.target.closest('[data-tag]');
@@ -170,12 +402,113 @@ function BarBank() {
     $$('[data-tag]', tf).forEach((x) => { x.classList.toggle('on', x.dataset.tag === tag); x.setAttribute('aria-pressed', String(x.dataset.tag === tag)); });
     show();
   });
+  $('#bkv').addEventListener('click', (e) => {
+    const v = e.target.closest('[data-view]');
+    if (!v) return;
+    S.bankView = v.dataset.view;
+    $$('[data-view]', $('#bkv')).forEach((x) => { x.classList.toggle('on', x === v); x.setAttribute('aria-pressed', String(x === v)); });
+    buzz(6);
+    show();
+  });
+  $('#bks').addEventListener('click', () => {
+    const i = BANK_SORTS.findIndex(([k]) => k === (S.settings.bankSort || 'new'));
+    S.settings.bankSort = BANK_SORTS[(i + 1) % BANK_SORTS.length][0];
+    saveSettings();
+    $('#bks span').textContent = sortName();
+    buzz(6);
+    show();
+  });
+  $('#bku').addEventListener('click', (e) => {
+    S.settings.bankUnused = !S.settings.bankUnused;
+    saveSettings();
+    e.currentTarget.classList.toggle('on', S.settings.bankUnused);
+    e.currentTarget.setAttribute('aria-pressed', String(S.settings.bankUnused));
+    buzz(6);
+    show();
+  });
+  $('#bkgr').addEventListener('click', (e) => {
+    S.settings.bankGrids = !S.settings.bankGrids;
+    saveSettings();
+    e.currentTarget.classList.toggle('on', S.settings.bankGrids);
+    e.currentTarget.setAttribute('aria-pressed', String(S.settings.bankGrids));
+    buzz(6);
+    show();
+  });
+  $('#bksel').addEventListener('click', (e) => {
+    if (pick) { endPick(); return; }
+    pick = new Set();
+    e.currentTarget.classList.add('on');
+    e.currentTarget.setAttribute('aria-pressed', 'true');
+    e.currentTarget.textContent = 'Cancel';
+    show();
+  });
   q.addEventListener('input', show);
   show();
 }
 
+/** Tags for several bars at once: a tag on all of them, or (on all already) off all of them. */
+function bulkTags(bars, after) {
+  if (!bars.length) return;
+  const all = () => [...new Set([...TAGS, ...tagsUsed()])];
+  const on = (t) => bars.every((b) => (b.tags || []).includes(t));
+  const sh = sheet({
+    title: `Tags · ${plural(bars.length, 'bar')}`,
+    html: `<div class="chips" id="btgs"></div><div class="sheet-actions"><button class="btn" data-a="btgnew">${icon('plus', 'sm')}New tag</button><button class="btn primary" data-close>Done</button></div>`,
+    actions: {
+      btgnew: async () => {
+        const v = (await ask({ title: 'New tag', placeholder: 'Flex, story, closer…', ok: 'Add' }) || '').trim();
+        if (!v) return;
+        await set(v[0].toUpperCase() + v.slice(1), true);
+      },
+    },
+  });
+  const box = $('#btgs', sh.el);
+  const draw = () => { box.innerHTML = all().map((t) => `<button class="chip sm${on(t) ? ' on' : ''}" data-t="${esc(t)}" aria-pressed="${on(t)}">${esc(t)}</button>`).join(''); };
+  async function set(t, yes) {
+    for (const b of bars) {
+      const has = (b.tags || []).includes(t);
+      if (yes && !has) b.tags = [...(b.tags || []), t];
+      else if (!yes && has) b.tags = b.tags.filter((x) => x !== t);
+      else continue;
+      await saveNow('bars', b);
+    }
+    buzz(6);
+    draw();
+  }
+  box.addEventListener('click', (e) => { const c = e.target.closest('[data-t]'); if (c) set(c.dataset.t, !on(c.dataset.t)); });
+  sh.onclose = after;
+  draw();
+}
+
+/**
+ * Bars that rhyme, as a new section of a song: a new one or one of the latest. The editor puts them
+ * in — fitted to that song's beat — so they land on its drums.
+ */
+function buildVerse(bars) {
+  const songs = [...S.files].filter((f) => !isFreewrite(f)).sort(byUpd).slice(0, 8);
+  const into = async (f) => {
+    const name = await ask({ title: 'Name the section', value: 'Verse', ok: 'Add' });
+    if (!name) return;
+    if (!f) {
+      const p = await scratchProject(), now = Date.now();
+      f = normFile({ id: FP.uid(), projectId: p.id, folderId: null, title: name, created: now, updated: now, status: 'draft', bpm: S.settings.bpm, beat: { def: patternsSorted()[0]?.id || 'p-boombap', bars: {} } });
+      S.files.push(f);
+      await saveNow('files', f);
+    }
+    S.bankIn = { id: f.id, parts: [{ name, ids: bars.map((b) => b.id), add: true }] };
+    go(`#/e/${f.id}`);
+  };
+  sheet({
+    title: `Build a verse · ${plural(bars.length, 'bar')}`,
+    items: [
+      { label: 'New song', icon: 'plus', hint: 'These bars as its first section', onClick: () => into(null) },
+      ...songs.map((f) => ({ label: f.title, icon: 'file', hint: `A new section at the end · ${pathOf(f)}`, onClick: () => into(f) })),
+    ],
+  });
+}
+
 // ---------- tags: what kind of bar it is, to find it again once the bank is big ----------
-const TAGS = ['Punchline', 'Hook', 'Metaphor', 'Wordplay', 'Intro', 'Outro', 'Storytelling'];
+const TAGS = ['Punchline', 'Hook', 'Metaphor', 'Wordplay', 'Multi', 'Intro', 'Outro', 'Storytelling'];
 const tagsUsed = () => [...new Set(S.bars.flatMap((b) => b.tags || []))].sort();
 function tagSheet(b) {
   const all = () => [...new Set([...TAGS, ...tagsUsed()])];
@@ -207,14 +540,14 @@ function tagSheet(b) {
   draw();
 }
 
-/** A banked bar: into a song, copied, its words changed, or let go. */
+/** A banked bar: its grid, tags, copied, its words changed, or let go (into a song: from the song, Insert from bar bank). */
 GA.bk = (el) => {
   const b = bankBar(el.dataset.id);
   if (!b) return;
   sheet({
     title: b.text.length > 40 ? `${b.text.slice(0, 40).trim()}…` : b.text,
     items: [
-      { label: 'Add to a song…', icon: 'plus', hint: 'At the end of it; it stays in the bank too', onClick: () => songPicker(b) },
+      { label: 'See the grid', icon: 'drum', hint: 'Its steps over a beat — and hear it', onClick: () => bankGridSheet(b) },
       { label: 'Tags…', icon: 'sparkle', hint: (b.tags || []).join(', ') || 'Punchline, hook, metaphor…', onClick: () => tagSheet(b) },
       { label: 'Copy words', icon: 'copy', onClick: async () => { try { await navigator.clipboard.writeText(b.text); toast('Copied'); } catch (e) { toast('Clipboard unavailable'); } } },
       { label: 'Edit words', icon: 'edit', hint: 'Spread evenly over the bar again', onClick: async () => {
@@ -234,54 +567,48 @@ GA.bk = (el) => {
   });
 };
 
-/** Which song a banked bar goes into: the latest ones, or a new one. */
-function songPicker(b) {
-  const songs = [...S.files].sort(byUpd).slice(0, 15);
-  sheet({
-    title: 'Add to a song',
-    items: [
-      { label: 'New song', icon: 'plus', hint: 'With this bar first', onClick: async () => {
-        const p = await scratchProject(), now = Date.now();
-        const f = normFile({ id: FP.uid(), projectId: p.id, folderId: null, title: 'Untitled', created: now, updated: now, bpm: S.settings.bpm, beat: { def: patternsSorted()[0]?.id || 'p-boombap', bars: {} }, sheet: [bankRow(b)] });
-        syncSheet(f);
-        S.files.push(f);
-        await saveNow('files', f);
-        go(`#/e/${f.id}`);
-      } },
-      ...songs.map((f) => ({ label: f.title, icon: isFreewrite(f) ? 'pen' : 'file', hint: pathOf(f), onClick: () => addToSong(f, b) })),
-    ],
-  });
-}
-async function addToSong(f, b) {
-  const rows = f.sheet, last = rows[rows.length - 1];
-  // a trailing empty bar takes it; otherwise it goes after the last line
-  if (last && last.type === 'bar' && !last.cells.some((c) => c.trim())) rows[rows.length - 1] = bankRow(b);
-  else rows.push(bankRow(b));
-  syncSheet(f);
-  await saveNow('files', f);
-  toast(`Added to “${f.title}”`, { label: 'Open', fn: () => go(`#/e/${f.id}`) });
-}
-
-/** Pick a banked bar (for the editor's "Insert from bar bank"). */
-function bankPick(onPick) {
+/**
+ * Pick a banked bar (for the editor's "Insert from bar bank"). With `prev` (the line it follows) and
+ * `target` (the song's syllables a bar), the ones that fit come first: rhymes, then the right length.
+ * onPick(bar, { fit }) — fit: put it onto this song's beat.
+ */
+function bankPick(onPick, { prev = '', target = null } = {}) {
+  const pw = lastWordOf(prev);
   const sh = sheet({
     title: 'Bar bank',
-    html: `<label class="search sm">${icon('search')}<input id="bpq" type="search" placeholder="Search your bars" autocomplete="off" aria-label="Search your bars"></label><ul class="list" id="bpl"></ul>`,
+    html: `<label class="search sm">${icon('search')}<input id="bpq" type="search" placeholder="Search your bars" autocomplete="off" aria-label="Search your bars"></label>
+      <div class="chips bkv"><button class="chip sm${S.settings.bankUnused ? ' on' : ''}" id="bpu" aria-pressed="${!!S.settings.bankUnused}">Unused only</button><span class="grow"></span><label class="hv-fit"><input type="checkbox" class="switch" id="bpfit" ${S.settings.bankFit === false ? '' : 'checked'}><span>Fit to the beat</span></label></div>
+      <div id="bpl"></div>`,
   });
   const q = $('#bpq', sh.el), list = $('#bpl', sh.el);
+  const row = (b, s, why = '') => {
+    const used = usedNote(b);
+    return `<li class="row${used ? ' used' : ''}" data-pick="${b.id}"><span class="row-ic">${icon(used ? 'check' : 'bank')}</span><div class="row-main"><div class="row-t wrap">${hl(b.text, s)}</div><div class="row-s">${why}${esc([used || (b.fileTitle ? `from ${b.fileTitle}` : ago(b.created)), plural(syl.count(b.text), 'syl')].join(' · '))}</div>${S.settings.bankGrids ? bankGrid(b) : ''}</div></li>`;
+  };
   const show = () => {
     const s = q.value.trim().toLowerCase();
-    const hits = bankSorted().filter((b) => !s || b.text.toLowerCase().includes(s));
-    list.innerHTML = hits.length
-      ? hits.map((b) => `<li class="row" data-pick="${b.id}"><span class="row-ic">${icon('bank')}</span><div class="row-main"><div class="row-t wrap">${hl(b.text, s)}</div><div class="row-s">${esc(b.fileTitle ? `from ${b.fileTitle}` : ago(b.created))}</div></div></li>`).join('')
-      : `<li>${empty('search', 'No matches', 'Try another word.')}</li>`;
+    const hits = bankSorted().filter((b) => (!S.settings.bankUnused || bankUnused(b)) && (!s || b.text.toLowerCase().includes(s)));
+    if (!hits.length) { list.innerHTML = `<ul class="list"><li>${empty('search', 'No matches', S.settings.bankUnused ? 'Every bar here is in a song already. Turn off Unused only.' : 'Try another word.')}</li></ul>`; return; }
+    // what fits here: a rhyme for the line before, or the song's length — up to five, best first
+    const fits = (pw || target) && !s ? hits.map((b) => ({ b, ...bankFit(b, pw, target) })).filter((x) => x.m || (target && x.off <= 1)).sort((a, z) => z.score - a.score).slice(0, 5) : [];
+    const why = (x) => [x.m === 2 ? `rhymes with “${pw}”` : x.m === 1 ? `slant on “${pw}”` : '', target && x.off <= 1 ? 'your length' : ''].filter(Boolean).map((t) => `<span class="tag fit">${esc(t)}</span>`).join('');
+    list.innerHTML = (fits.length ? `<div class="sec-h">Fits here <span class="count">${fits.length}</span></div><ul class="list">${fits.map((x) => row(x.b, s, why(x))).join('')}</ul><div class="sec-h">All bars</div>` : '')
+      + `<ul class="list">${hits.map((b) => row(b, s)).join('')}</ul>`;
   };
   q.addEventListener('input', show);
+  $('#bpu', sh.el).addEventListener('click', (e) => {
+    S.settings.bankUnused = !S.settings.bankUnused;
+    saveSettings();
+    e.currentTarget.classList.toggle('on', S.settings.bankUnused);
+    e.currentTarget.setAttribute('aria-pressed', String(S.settings.bankUnused));
+    show();
+  });
+  $('#bpfit', sh.el).addEventListener('change', (e) => { S.settings.bankFit = e.target.checked; saveSettings(); });
   list.addEventListener('click', (e) => {
     const r = e.target.closest('[data-pick]');
     if (!r) return;
     sh.close();
-    onPick(bankBar(r.dataset.pick));
+    onPick(bankBar(r.dataset.pick), { fit: S.settings.bankFit !== false });
   });
   show();
 }
@@ -301,9 +628,10 @@ async function ensureFwProject() {
   return p;
 }
 async function scratchProject() {
-  let p = S.projects.find((x) => x.name === 'Scratchpad' && !x.kind);
+  // where new songs go: a plain project called Songs (it was "Scratchpad"; boot renames that one)
+  let p = S.projects.find((x) => x.kind === 'songs');
   if (!p) {
-    p = { id: FP.uid(), name: 'Scratchpad', created: Date.now(), updated: Date.now() };
+    p = { id: FP.uid(), name: 'Songs', kind: 'songs', created: Date.now(), updated: Date.now() };
     S.projects.push(p);
     await db.put('projects', p);
   }
@@ -507,8 +835,32 @@ function contCard() {
   const l = S.settings.lastSong, f = l && file(l.id);
   if (!f) return '';
   const n = l.r != null && f.sheet[l.r] ? f.sheet.slice(0, l.r + 1).filter((x) => x.type === 'bar').length : 0;
-  return `<button class="cont" data-a="cont" aria-label="Continue ${esc(f.title)}"><span class="cont-ic">${icon('play')}</span><span class="cont-m"><b>Continue</b><span>${esc(f.title)}${n ? ` · bar ${n}` : ''}</span></span></button>`;
+  return `<button class="cont" data-a="cont" aria-label="Continue ${esc(f.title)}"><span class="cont-ic">${icon('play')}</span><span class="cont-m"><b>Continue</b><span>${esc(f.title)}${n ? ` · bar ${n}` : ''}</span></span></button>${contNext(f)}`;
 }
+/**
+ * Today: one card — back into your song, what it needs next (one tap to write it), and the rule of
+ * 100 (its 100-day grid is a tap away). On a first visit, with nothing to continue, the rule of 100 alone.
+ */
+function todayCard() {
+  const c = contCard(), r = repsCard();
+  return c ? `<section class="today" aria-label="Today">${c}${r}</section>` : r;
+}
+/** Under Continue, the next thing the song needs: a section to write (from the bank or in Flow), or a finishing step. */
+function contNext(f) {
+  if (isFreewrite(f) || statusOf(f) === 'done') return '';
+  const s = nextSection(f);
+  if (s) {
+    return `<div class="cont-next"><span class="grow"><b>${esc(s.name)}</b> · ${plural(s.empty, 'bar')} to write</span>
+      ${S.bars.length ? `<button class="btn sm" data-a="cfill" data-id="${f.id}" data-at="${s.at}">${icon('bank', 'sm')}Fill from bank</button>` : ''}
+      <button class="btn sm primary" data-a="cflow" data-id="${f.id}" data-at="${s.at}" data-n="${s.empty}">${icon('pen', 'sm')}Write ${esc(s.name)}</button></div>`;
+  }
+  if (!f.demo) return '';
+  const st = finishNext(f);
+  return st ? `<div class="cont-next"><span class="grow">Next: <b>${esc(st.label)}</b></span><button class="btn sm" data-a="finish" data-id="${f.id}">${icon('flow', 'sm')}Checklist</button></div>` : '';
+}
+GA.cfill = (el) => { const f = file(el.dataset.id); if (f) openTo(f, { act: 'fill', at: +el.dataset.at }); };
+// one tap: Flow mode into the section, with its empty bars as the goal
+GA.cflow = (el) => { const f = file(el.dataset.id); if (f) openTo(f, { act: 'flow', at: +el.dataset.at, goal: +el.dataset.n || null }); };
 GA.cont = () => {
   const l = S.settings.lastSong, f = l && file(l.id);
   if (!f) return;
@@ -519,20 +871,10 @@ GA.cont = () => {
 // =====================================================================
 // SONG STATUS — Idea → Draft → Done, on the rows and as a filter on the home screen.
 // =====================================================================
+// Not set by hand: a freewrite is an idea, a song is a draft, and Done comes from its finish checklist.
 const STATUSES = [['idea', 'Idea', 'Just started, or a freewrite'], ['draft', 'Draft', 'Being written and shaped'], ['done', 'Done', 'Finished: written, rehearsed, recorded']];
-const statusOf = (f) => f.status || 'draft';
+const statusOf = (f) => (f.status === 'done' ? 'done' : f.status === 'idea' || isFreewrite(f) ? 'idea' : 'draft');
 const statusPill = (f) => { const s = statusOf(f); return `<span class="stp st-${s}">${STATUSES.find((x) => x[0] === s)[1]}</span>`; };
-function statusSheet(f, after) {
-  sheet({
-    title: 'Status',
-    items: STATUSES.map(([k, l, hint]) => ({ label: l, hint, icon: k === 'done' ? 'check' : k === 'idea' ? 'sparkle' : 'edit', on: statusOf(f) === k, onClick: async () => {
-      f.status = k;
-      await saveNow('files', f);
-      toast(`“${f.title}” is ${k === 'idea' ? 'an idea' : k === 'draft' ? 'a draft' : 'done'}`);
-      if (after) after(); else if (!S.cur) rerender();
-    } })),
-  });
-}
 
 // =====================================================================
 // THE WEEK — on Sundays (and Mondays, if you missed it): what the last 7 days added up to.
@@ -578,6 +920,7 @@ function recapSheet() {
     html: `<p class="recap-big"><b>${w.total.toLocaleString()}</b> bars in the last 7 days · ${plural(w.hit, 'day')} at ${t}</p>
       <div class="wk" aria-hidden="true">${w.days.map((d) => `<div class="wk-d${d.n >= t ? ' met' : ''}"><i style="height:${Math.round((d.n / max) * 100)}%"></i><span>${dayOf(d.k).toLocaleDateString(undefined, { weekday: 'narrow' })}</span></div>`).join('')}</div>
       <p class="src">Best day: ${dayOf(w.best.k).toLocaleDateString(undefined, { weekday: 'long' })}, ${plural(w.best.n, 'bar')}.</p>
+      ${weekDemos().length ? `<div class="sec-h">Your demos</div><ul class="list">${weekDemos().map((d) => `<li class="row" data-go="#/e/${d.f.id}"><span class="row-ic accent">${icon('flow')}</span><div class="row-main"><div class="row-t">${esc(d.f.title)}</div><div class="row-s">${d.now} of ${d.all} bars · up ${d.gain} this week</div></div><span class="reps-bar wk-dm"><i style="width:${Math.round((d.now / Math.max(1, d.all)) * 100)}%"></i></span></li>`).join('')}</ul>` : ''}
       ${w.words.length ? `<div class="sec-h">Words you leaned on</div><div class="chips">${w.words.map(([x, n]) => `<span class="chip sm">${esc(x)}<sup>${n}</sup></span>`).join('')}</div>` : ''}
       ${w.lines.length ? `<div class="sec-h">Lines with the most rhymes</div><ul class="list">${w.lines.map((l) => `<li class="row" data-a="hit" data-id="${l.f.id}" data-r="${l.r}"><span class="row-ic accent">${icon('rhyme')}</span><div class="row-main"><div class="row-t wrap">${esc(l.text)}</div><div class="row-s">${esc(l.f.title)} · ${plural(l.score, 'rhyming word')}</div></div></li>`).join('')}</ul>` : ''}`,
   });

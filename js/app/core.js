@@ -57,7 +57,7 @@ const S = {
   flows: [], // saved bar rhythms (kv 'flows')
   bars: [], // the bar bank (store 'bars')
   reps: { id: 'reps', days: {}, start: null }, // bars written per day, for the rule of 100 (kv 'reps')
-  ws: null, // the Workshop: XP, bests, badges, shields (kv 'workshop')
+  ws: null, // the Workshop: XP, levels, bests (kv 'workshop')
   jump: null, // { id, r }: open that song at that line (from search)
 };
 
@@ -487,7 +487,8 @@ function snippet(f, q) {
   return (start ? '…' : '') + esc(line.slice(start, i)) + `<mark>${esc(line.slice(i, i + q.length))}</mark>` + esc(line.slice(i + q.length, i + q.length + 40));
 }
 function fileRow(f, { path = false, q = '' } = {}) {
-  const sub = q ? snippet(f, q) : esc(path ? `${pathOf(f)} · ${ago(f.updated)}` : `${firstLine(f) || 'Empty'} · ${ago(f.updated)}`);
+  const prog = f.demo && statusOf(f) !== 'done' ? `${demoProgress(f)} · ` : ''; // a demo: how far along
+  const sub = q ? snippet(f, q) : esc(prog + (path ? `${pathOf(f)} · ${ago(f.updated)}` : `${firstLine(f) || 'Empty'} · ${ago(f.updated)}`));
   return `<li class="row" data-go="#/e/${f.id}"><span class="row-ic accent">${icon('file')}</span><div class="row-main"><div class="row-t">${esc(f.title)} ${statusPill(f)}</div><div class="row-s">${sub}</div></div><button class="icon-btn" data-a="more-file" data-id="${f.id}" aria-label="Options for ${esc(f.title)}">${icon('more')}</button></li>`;
 }
 function folderRow(fo) {
@@ -594,20 +595,11 @@ function fileMenu(f, inEditor) {
   sheet({
     title: f.title,
     items: [
-      { label: 'Rename', icon: 'edit', onClick: () => renameFile(f) },
-      { label: `Status: ${STATUSES.find((x) => x[0] === statusOf(f))[1]}`, icon: 'check', hint: 'Idea → Draft → Done', onClick: () => statusSheet(f) },
-      { label: 'Move to…', icon: 'move', onClick: () => moveFile(f) },
-      { label: 'Duplicate', icon: 'copy', onClick: async () => {
-        const copy = normFile(JSON.parse(JSON.stringify({ ...f, id: FP.uid(), title: `${f.title} copy`, created: Date.now() })));
-        S.files.push(copy);
-        await saveNow('files', copy);
-        toast('Duplicated');
-        if (!inEditor) rerender();
-      } },
-      ...(inEditor && E ? [{ label: 'Hear all bars', icon: 'play', hint: 'Every bar’s words as blips, over the beat', onClick: () => E.hearSong(0) }] : []),
+      { label: 'Finish checklist', icon: 'flow', hint: (() => { const n = finishNext(f); return n ? `Next: ${n.short}` : 'Every step done'; })(), onClick: () => finishSheet(f) },
       ...(inEditor && E ? [{ label: 'Rehearse the song', icon: 'loop', hint: 'Loop it over the beat, words lit as you go', onClick: () => E.rehearse() }] : []),
-      { label: 'Versions…', icon: 'loop', hint: 'Look back, restore', onClick: () => versionsSheet(f) },
       { label: 'Share & export…', icon: 'share', hint: 'Copy, PDF, .txt', onClick: () => shareMenu(f) },
+      { label: 'Move to…', icon: 'move', onClick: () => moveFile(f) },
+      { label: 'More…', icon: 'more', hint: 'Rename, duplicate, versions', onClick: () => fileMore(f, inEditor) },
       {
         label: 'Delete song', icon: 'trash', danger: true,
         onClick: async () => {
@@ -619,6 +611,23 @@ function fileMenu(f, inEditor) {
           }
         },
       },
+    ],
+  });
+}
+/** The song actions you reach for less often. */
+function fileMore(f, inEditor) {
+  sheet({
+    title: f.title,
+    items: [
+      { label: 'Rename', icon: 'edit', onClick: () => renameFile(f) },
+      { label: 'Duplicate', icon: 'copy', onClick: async () => {
+        const copy = normFile(JSON.parse(JSON.stringify({ ...f, id: FP.uid(), title: `${f.title} copy`, created: Date.now() })));
+        S.files.push(copy);
+        await saveNow('files', copy);
+        toast('Duplicated');
+        if (!inEditor) rerender();
+      } },
+      { label: 'Versions…', icon: 'loop', hint: 'Look back, restore', onClick: () => versionsSheet(f) },
     ],
   });
 }
@@ -688,9 +697,9 @@ GA['more-file'] = (el) => { const f = file(el.dataset.id); if (f) fileMenu(f); }
 GA['more-folder'] = (el) => { const fo = folder(el.dataset.id); if (fo) folderMenu(fo); };
 GA['more-project'] = (el) => { const p = proj(el.dataset.id); if (p) projectMenu(p); };
 GA.settings = () => openSettings();
-GA.metro = () => openMetronome();
+GA.metro = () => { if (E && E.openBeat) E.openBeat(); }; // the BPM pill: tempo and the click live in the Beat panel
 
-// ---------- BPM (shared by beat, flow, metronome) ----------
+// ---------- BPM (shared by the beat panel and flow) ----------
 const curBpm = () => (S.cur ? S.cur.bpm : S.settings.bpm);
 function setBpm(v) {
   v = clamp(Math.round(v), 40, 220);
@@ -803,7 +812,7 @@ async function restoreBackup(fl) {
     const start = [S.reps.start, data.reps.start].filter(Boolean).sort()[0] || null;
     await db.put('kv', { id: 'reps', days, start });
   }
-  if (data.workshop && data.workshop.xp) await db.put('kv', mergeWs(S.ws || wsNew(), data.workshop)); // XP, bests and badges: the better of each
+  if (data.workshop && data.workshop.xp) await db.put('kv', mergeWs(S.ws || wsNew(), data.workshop)); // XP and bests: the better of each
   if (files) {
     for (const [store, list] of [['beats', data.beats], ['recordings', data.recordings]]) {
       for (const m of list || []) {

@@ -34,10 +34,32 @@ function editorAudio(ed) {
         <label class="mini"><span>Click</span><input type="checkbox" class="switch" id="bclick" ${T.click ? 'checked' : ''}></label>
         <label class="mini" title="Every syllable as a blip over the beat — hear your cadence"><span>Words</span><input type="checkbox" class="switch" id="bwords" ${S.settings.hearWords ? 'checked' : ''}></label>
       </div>
+      <div class="beat-ctl click-ctl"><button class="btn sm" id="btap">${icon('metro', 'sm')}Tap tempo</button>
+        <label class="mini"><span>Accent</span><input type="checkbox" class="switch" id="bacc" ${S.settings.accent ? 'checked' : ''}></label>
+        <div class="seg" id="bts" title="The click's time signature, when it plays without the drums">${['2/4', '3/4', '4/4', '6/8'].map((x) => `<button data-ts="${x}" class="${x === S.settings.timeSig ? 'on' : ''}">${x}</button>`).join('')}</div>
+      </div>
       <p class="hint">The highlighted pattern is the song beat${pat.bpm ? ` (sits around ${pat.bpm} BPM)` : ''}. Tap a bar's beat label on the sheet to give it its own pattern.</p>`;
     $('#swing').addEventListener('input', (e) => { f.swing = e.target.value / 100; if (T.drums) audio.update({ swing: f.swing }); saveSoon('files', f); });
     $('#bclick').addEventListener('change', (e) => { T.click = e.target.checked; syncTransport(); });
     $('#bwords').addEventListener('change', (e) => { S.settings.hearWords = e.target.checked; saveSettings(); });
+    // the click (it used to have a sheet of its own): accent, time signature, tap tempo
+    $('#bacc').addEventListener('change', (e) => { S.settings.accent = e.target.checked; saveSettings(); audio.update({ accent: e.target.checked }); });
+    $('#bts').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-ts]');
+      if (!b) return;
+      S.settings.timeSig = b.dataset.ts;
+      saveSettings();
+      $$('#bts button').forEach((x) => x.classList.toggle('on', x === b));
+      if (T.click && !T.drums) syncTransport(true);
+    });
+    let taps = [];
+    $('#btap').addEventListener('click', () => {
+      const now = performance.now();
+      if (taps.length && now - taps[taps.length - 1] > 2000) taps = [];
+      taps.push(now);
+      taps = taps.slice(-5);
+      if (taps.length >= 2) { const gaps = taps.slice(1).map((t, i) => t - taps[i]); setBpm(60000 / (gaps.reduce((a, b) => a + b, 0) / gaps.length)); }
+    });
     $('#tfile').addEventListener('change', (e) => { const fl = e.target.files[0]; e.target.value = ''; if (fl) importBeat(fl); });
     const td = $('#tdrums');
     if (td) td.addEventListener('change', () => { f.track.drums = td.checked; saveSoon('files', f); paintAll(); if (T.drums) syncTransport(true); });
@@ -603,8 +625,8 @@ function editorAudio(ed) {
   };
 
   // ----- Takes panel + recorder -----
-  let hearingAll = null; // the play-through "Hear all bars" started, until it stops
   let recOn = false, autoDrums = false, takes = [], playingId = null, hearing = false, counting = false;
+  let recSec = null; // recording one section: its name (the take is named for it)
   const wantWords = () => S.settings.recWords !== false && voice.supported();
 
   /** Takes first; how recording behaves lives behind the options button. */
@@ -634,11 +656,12 @@ function editorAudio(ed) {
   async function loadTakes() {
     // the best take (starred) first, then the newest
     takes = (await db.byIndex('recordings', 'fileId', f.id)).sort((a, b) => (b.id === f.bestTake) - (a.id === f.bestTake) || b.created - a.created);
+    if (takes.length) finishMark(f, 'recorded');
     const ul = $('#takes');
     if (!ul) return;
     $('#tc').textContent = takes.length || '';
     ul.innerHTML = takes.length
-      ? takes.map((t) => `<li class="take" data-id="${t.id}"><button class="play" data-a="tplay" data-id="${t.id}" aria-label="Play ${esc(t.name)}">${icon(playingId === t.id ? 'pause' : 'play')}</button><div class="row-main"><div class="row-t">${esc(t.name)}${t.id === f.bestTake ? ' <span class="best">★ Best</span>' : ''}</div><div class="take-bar"><div></div></div><div class="row-s">${fmtDur(t.duration)} · ${ago(t.created)}</div></div><button class="icon-btn muted" data-a="tmore" data-id="${t.id}" aria-label="Options for ${esc(t.name)}">${icon('more')}</button></li>`).join('')
+      ? takes.map((t) => `<li class="take" data-id="${t.id}"><button class="play" data-a="tplay" data-id="${t.id}" aria-label="Play ${esc(t.name)}">${icon(playingId === t.id ? 'pause' : 'play')}</button><div class="row-main"><div class="row-t">${esc(t.name)}${t.id === f.bestTake ? ' <span class="best">★ Best</span>' : t.sec && (f.bestSec || {})[t.sec] === t.id ? ` <span class="best">★ Best ${esc(t.sec)}</span>` : ''}</div><div class="take-bar"><div></div></div><div class="row-s">${fmtDur(t.duration)} · ${ago(t.created)}</div></div><button class="icon-btn muted" data-a="tmore" data-id="${t.id}" aria-label="Options for ${esc(t.name)}">${icon('more')}</button></li>`).join('')
       : `<li class="takes-empty">${icon('mic')}<div><b>No takes yet</b><span>Press <b>Rec</b> below — the beat starts with you, and your words can land on the steps.</span></div></li>`;
   }
 
@@ -659,6 +682,8 @@ function editorAudio(ed) {
     counting = false;
     if (autoDrums) { autoDrums = false; T.drums = false; syncTransport(true); }
     const r = await rec.stop();
+    const sec = recSec;
+    recSec = null;
     setRecUI(false);
     if (!ed.gone) updateStrip(true); // drop the "Hearing" line
     if (!r || r.duration <= 0.5) return;
@@ -669,13 +694,15 @@ function editorAudio(ed) {
       bpm: clock.bpm, drums: clock.drums, lat: clock.lat, first: firstBar,
     };
     const all = await db.byIndex('recordings', 'fileId', f.id);
-    const take = { id: FP.uid(), fileId: f.id, name: `Take ${all.length + 1}`, blob: r.blob, mime: r.mime, duration: r.duration, created: Date.now(), timing };
+    const take = { id: FP.uid(), fileId: f.id, name: sec ? `${sec} · take ${all.filter((x) => x.sec === sec).length + 1}` : `Take ${all.length + 1}`, blob: r.blob, mime: r.mime, duration: r.duration, created: Date.now(), timing };
+    if (sec) take.sec = sec;
     if (heard) {
       const h = await heard;
       take.heard = h.phrases.map((p) => ({ text: p.text, tFirst: p.tFirst - r.t0, tLast: p.tLast - r.t0 }));
       take.heardError = h.error;
     }
     await db.put('recordings', take);
+    finishMark(f, 'recorded');
     if (S.panel === 'takes') loadTakes();
     if (!heard) { toast(S.panel === 'takes' ? 'Take saved' : 'Take saved — find it in Takes'); return; }
     toast('Writing your words into the steps…');
@@ -838,6 +865,7 @@ function editorAudio(ed) {
           heard: h.phrases.map((p) => ({ text: p.text, tFirst: p.tFirst - r.t0, tLast: p.tLast - r.t0 })), heardError: h.error,
         };
         await db.put('recordings', take);
+        finishMark(f, 'recorded');
         if (S.panel === 'takes') loadTakes();
         const n0 = rows.length;
         const bars = await wordsToSteps({ phrases: take.heard, error: take.heardError }, take.blob, take.timing, '', { atEnd: true });
@@ -906,7 +934,7 @@ function editorAudio(ed) {
    * download or share. First: how it's finished.
    */
   const VOCALS = [['raw', 'Raw', 'Just balanced and mastered'], ['clean', 'Clean', 'Noise and rumble out, an even level, a little room'], ['radio', 'Radio', 'Brighter, compressed harder, right up front'], ['lofi', 'Lo-fi', 'Darker and narrower, more room']];
-  function exportMix(t) {
+  function exportMix(t, rawName) {
     let target = S.settings.mixTarget || -14;
     let vocal = S.settings.mixVocal || (S.settings.mixPolish === false ? 'raw' : 'clean');
     const sub = () => VOCALS.find(([k]) => k === vocal)[2];
@@ -915,8 +943,10 @@ function editorAudio(ed) {
       html: `<p class="msg">Your take over the beat, balanced and brought up to a finished loudness.</p>
         <div class="set-row col"><div><div class="lbl">Vocal</div><div class="sub" id="mvsub">${esc(sub())}</div></div><div class="seg wide" id="mvoc">${VOCALS.map(([k, l]) => `<button data-v="${k}" class="${vocal === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
         <div class="set-row"><div><div class="lbl">Loudness</div><div class="sub">Streaming services play everything at about −14</div></div><div class="seg" id="mtgt">${[[-14, 'Streaming'], [-9, 'Loud']].map(([v, l]) => `<button data-v="${v}" class="${target === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>
-        <div class="sheet-actions"><button class="btn" data-close>Cancel</button><button class="btn primary" data-a="mgo">Mix it</button></div>`,
+        <div class="sheet-actions"><button class="btn" data-close>Cancel</button><button class="btn primary" data-a="mgo">Mix it</button></div>
+        <p class="src">Only want your voice? <button class="link" data-a="mraw">Download the raw take</button></p>`,
       actions: {
+        mraw: () => { sh.close(); download(rawName, t.blob); },
         mgo: () => {
           S.settings.mixVocal = vocal;
           S.settings.mixTarget = target;
@@ -995,6 +1025,7 @@ function editorAudio(ed) {
       const level = Number.isFinite(m.lufs) ? `${m.lufs.toFixed(1)} LUFS · peak ${m.peakDb.toFixed(1)} dB` : 'Silent';
       if (Number.isFinite(m.lufs) && m.lufs < target - 0.6) m.report.short = true; // stopped short: louder would only crush it
       busy.close();
+      finishMark(f, 'exported');
       // a fresh tap to share or save — the mixing took long enough that the browser wants one
       const ab = abPlayer(mixBuf, beatBuf, voice, m.lufs, m.rawLufs);
       const sh = sheet({
@@ -1006,8 +1037,8 @@ function editorAudio(ed) {
           <div class="sheet-actions">${canShare ? '<button class="btn" data-a="mshare">Share</button>' : ''}<button class="btn primary" data-a="msave">Download</button></div>`,
         actions: {
           abplay: (b) => { const on = ab.toggle(); b.classList.toggle('on', on); b.innerHTML = icon(on ? 'stop' : 'play'); },
-          mshare: () => { sh.close(); navigator.share({ files: [file], title: name }).catch(() => {}); },
-          msave: () => { sh.close(); download(name, blob); },
+          mshare: () => { sh.close(); navigator.share({ files: [file], title: name }).catch(() => {}); doneNudge(); },
+          msave: () => { sh.close(); download(name, blob); doneNudge(); },
         },
       });
       $('#absel', sh.el).addEventListener('click', (e) => {
@@ -1072,11 +1103,15 @@ function editorAudio(ed) {
     const ext = /mp4|m4a|aac/.test(t.mime) ? 'm4a' : /ogg/.test(t.mime) ? 'ogg' : 'webm';
     const name = `${f.title} - ${t.name}.${ext}`;
     const items = [
+      // one way out: mixed over the beat (the raw take is a link inside); without the beat there's
+      // nothing to line it up with, so it goes out as it is
+      ...(t.timing && t.timing.drums && t.timing.log.length
+        ? [{ label: 'Export with the beat', icon: 'upload', hint: 'Mixed and mastered, one file to send (the raw take is in there too)', onClick: () => exportMix(t, name) }]
+        : [{ label: 'Download', icon: 'download', hint: 'Recorded without the beat, so just your voice. Record with the beat on to export a mix', onClick: () => download(name, t.blob) }]),
       ...(t.heard && t.heard.length ? [{ label: 'Write its words into the steps', icon: 'pen', hint: 'Again, into empty or new bars', onClick: async () => { toast('Writing the words into the steps…'); await writeTake(t); } }] : []),
+      ...(t.sec ? [{ label: (f.bestSec || {})[t.sec] === t.id ? `Unmark best for ${t.sec}` : `Best take for ${t.sec}`, icon: 'check', hint: 'One best take for each section', onClick: () => { const m = f.bestSec || (f.bestSec = {}); m[t.sec] = m[t.sec] === t.id ? null : t.id; saveSoon('files', f); loadTakes(); toast(m[t.sec] ? `“${t.name}” is the best ${t.sec}` : 'Cleared'); } }] : []),
       { label: f.bestTake === t.id ? 'Unmark best take' : 'Mark as best take', icon: 'check', hint: f.bestTake === t.id ? '' : 'Starred and first in the list', onClick: () => { f.bestTake = f.bestTake === t.id ? null : t.id; saveSoon('files', f); loadTakes(); toast(f.bestTake ? `“${t.name}” is the best take` : 'Best take cleared'); } },
       { label: 'Rename', icon: 'edit', onClick: async () => { const v = await ask({ title: 'Rename take', value: t.name }); if (v) { t.name = v; await db.put('recordings', t); loadTakes(); } } },
-      { label: 'Download', icon: 'download', onClick: () => download(name, t.blob) },
-      ...(t.timing && t.timing.drums && t.timing.log.length ? [{ label: 'Export with the beat', icon: 'upload', hint: 'One audio file to send', onClick: () => exportMix(t) }] : []),
     ];
     const shareFile = window.File && new File([t.blob], name, { type: t.mime });
     if (navigator.canShare && shareFile && navigator.canShare({ files: [shareFile] })) {
@@ -1219,28 +1254,6 @@ function editorAudio(ed) {
   }
 
   /**
-   * Hear all bars: the song once through from `from` (a bar number, 0 = bar 1) over its beat, every
-   * bar's words as blips, the playhead following. Play in the dock stops it.
-   */
-  function hearSong(from = 0) {
-    const seq = barLines(f);
-    if (!seq.length) return;
-    stopPlayer();
-    T.click = false; T.drums = true; autoDrums = false;
-    firstBar = from;
-    const cfg = transportCfg(true, { from }), me = {};
-    hearingAll = me;
-    E.spb = cfg.stepsPerBeat;
-    audio.play({
-      ...cfg, bars: seq.length, loop: false,
-      click: !cfg.getBar, // an imported beat with the drums off: a click keeps the time
-      words: (b, t, barDur) => blipsFor(seq[b % seq.length], t, barDur),
-      onStop: () => { clearNow(); if (hearingAll === me) { hearingAll = null; T.drums = false; updateTransportUI(); } },
-    });
-    updateTransportUI();
-  }
-
-  /**
    * Tap a cadence in: a bar of clicks counts you in, then you tap a bar of rhythm over the beat.
    * The taps (minus your headphone delay) snap to the bar's grid; lay its words on it, use it as
    * a guide to write into, or save it as a cadence.
@@ -1316,7 +1329,6 @@ function editorAudio(ed) {
     sh.onclose = () => { if (running) { running = false; audio.stop(); } };
   }
   function startTransport(countIn = 0) {
-    hearingAll = null;
     // from the timeline's choice: where to start, and a stretch to go round (not while recording)
     const tk = trackReady(), from = tk && sel ? sel.from : 0;
     const loop = tk && sel && sel.to != null && looping && !recOn ? { from: sel.from, to: sel.to } : null;
@@ -1325,6 +1337,55 @@ function editorAudio(ed) {
     E.spb = cfg.stepsPerBeat;
     audio.play({ ...cfg, countIn });
     showSel();
+  }
+  /** After an export: a demo with every other step done is one tap from Done. */
+  function doneNudge() {
+    const next = finishNext(f);
+    if (next && next.id === 'done') setTimeout(() => toast('Every step done — mark it Done?', { label: 'Done', fn: async () => { f.status = 'done'; await saveNow('files', f); toast(`“${f.title}” is done`); } }), 400);
+  }
+  /**
+   * Record one section: a bar of clicks, then just its bars over the beat; the recording stops at
+   * its last bar (with a moment for the last word). The take is named for the section.
+   */
+  async function recordSection(a, z, title) {
+    const seq = barLines(f);
+    const i0 = seq.findIndex((r) => r >= a);
+    let i1 = -1;
+    seq.forEach((r, i) => { if (r <= z) i1 = i; });
+    if (i0 < 0 || i1 < i0) { toast('No bars here to record'); return; }
+    if (recOn) await finishRec();
+    if (!rec.supported()) { toast('Recording needs HTTPS or localhost'); return; }
+    stopPlayer();
+    audio.stop();
+    try {
+      await rec.start((lvl, t) => {
+        const b = $('#drec');
+        if (!b) return;
+        if (!counting) $('#rlabel').textContent = fmtDur(t);
+        b.querySelector('i').style.transform = `scale(${1 + Math.min(0.7, lvl * 5)})`;
+      });
+    } catch (e) {
+      toast('Microphone blocked — allow access to record');
+      return;
+    }
+    recOn = true;
+    recSec = title;
+    setRecUI(true);
+    counting = S.settings.countIn !== false;
+    T.drums = true; autoDrums = true;
+    firstBar = i0;
+    const cfg = transportCfg(true, { from: i0 }), me = {};
+    E.spb = cfg.stepsPerBeat;
+    audio.play({
+      ...cfg, bars: i1 + 1, loop: false, countIn: counting ? 1 : 0,
+      onStop: () => { clearNow(); if (recOn && recSec === title && !me.done) { me.done = true; setTimeout(() => { if (recOn && recSec === title) finishRec(); }, 600); } },
+    });
+    updateTransportUI();
+    if (wantWords()) {
+      hearing = voice.start(audio.now, showHeard);
+      if (hearing) showHeard('');
+    }
+    toast(`Recording ${title} — it stops after its last bar`);
   }
   /**
    * Rehearse: rows a..z looped over the beat, their words big on the screen and lit as the beat
@@ -1338,6 +1399,7 @@ function editorAudio(ed) {
     seq.forEach((r, i) => { if (r <= z) i1 = i; });
     if (i0 < 0 || i1 < i0) { toast('No bars here to rehearse'); return null; }
     finishRec();
+    finishMark(f, 'rehearsed');
     stopPlayer();
     T.drums = T.click = false;
     audio.stop();
@@ -1438,8 +1500,6 @@ function editorAudio(ed) {
     if (mb) mb.classList.toggle('on', T.click);
     const bc = $('#bclick');
     if (bc) bc.checked = T.click;
-    const mp = $('#mplay');
-    if (mp) mp.textContent = T.click ? 'Stop click' : 'Start click';
   }
   VA.dplay = () => {
     stopPlayer();
@@ -1448,5 +1508,5 @@ function editorAudio(ed) {
     syncTransport(true);
   };
 
-  return { PBeat, PTakes, syncTransport, updateTransportUI, stopPlayer, finishRec, loadTrack, hearBar, hearSong, tapCadence, hitsFor, sayTake, rehearse };
+  return { PBeat, PTakes, syncTransport, updateTransportUI, stopPlayer, finishRec, loadTrack, hearBar, tapCadence, hitsFor, sayTake, rehearse, recordSection };
 }

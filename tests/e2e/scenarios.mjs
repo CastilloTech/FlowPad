@@ -346,10 +346,12 @@ export default [
       out.offer = document.querySelector('.sheet .msg')?.textContent;
       document.querySelector('.sheet [data-a="go"]').click(); await sleep(600);
       out.labels = [...document.querySelectorAll('.blk.label')].map((l) => l.textContent).join(' | ');
-      out.bars = E2E.bars().length;
+      // the song's bars (a run of empty ones shows folded, as one row)
+      const songBars = () => S.cur.sheet.filter((x) => x.type === 'bar').length;
+      out.bars = songBars();
       out.firstLyric = E2E.bars()[0].querySelector('.bline').textContent.replace(/·/g, '').slice(0, 15); // without the rest dots
       document.querySelector('#bundo').click(); await sleep(300);
-      out.undoBars = E2E.bars().length;
+      out.undoBars = songBars();
       return out;
     },
     check(r, assert) {
@@ -586,7 +588,8 @@ export default [
       out.sectionLines = bars().slice(-2).map((b) => b.querySelector('.bline').textContent.replace(/·/g, '').toLowerCase());
       // and from a section's menu: the same lines into a new song
       [...document.querySelectorAll('.blk.label')].find((l) => l.textContent === 'Flow 1').click(); await sleep(300);
-      menu(/Harvest lines/).click(); await sleep(300);
+      menu(/^More…/).click(); await sleep(300); // the rarer section actions
+      menu(/^Harvest lines/).click(); await sleep(300);
       document.querySelectorAll('.hv-l')[0].click(); await sleep(50);
       document.querySelector('[data-a="hvnew"]').click(); await sleep(300);
       document.querySelector('.sheet form').requestSubmit(); await sleep(600);
@@ -984,41 +987,6 @@ export default [
   },
 
   {
-    name: 'hear all bars: the whole song as blips over the beat, playhead moving, Play stops it',
-    audio: true,
-    async run() {
-      const { sleep, bars, menu } = E2E;
-      if (!(await E2E.audioRuns())) return { skipped: 'audio clock does not run here' };
-      await E2E.openSong(); await sleep(200);
-      document.querySelector('[data-a="fmenu"]').click(); await sleep(300);
-      menu(/Hear all bars/).click(); await sleep(400);
-      const out = { state: FP.audio.state(), button: document.querySelector('#dplay .dk-l').textContent };
-      const n = bars().length, blips = () => FP.audio.timeline().log.filter((e) => e.blip).length;
-      out.first = !!bars()[0].querySelector('.cell.now');
-      out.bars = n;
-      // a bar later, the playhead is on bar 2
-      await sleep((240 / 90) * 1000 + 300);
-      out.second = !!bars()[1].querySelector('.cell.now');
-      document.querySelector('#dplay').click(); await sleep(300);
-      out.stopped = FP.audio.state();
-      out.after = document.querySelector('#dplay .dk-l').textContent;
-      // and from a bar's menu too
-      bars()[2].querySelector('[data-a="bar-menu"]').click(); await sleep(300);
-      out.inBarMenu = !!menu(/Hear all bars/);
-      document.querySelector('.sheet-wrap')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-      return out;
-    },
-    check(r, assert) {
-      assert.deepEqual(r.state, { playing: true, kind: 'song' });
-      assert.equal(r.button, 'Stop');
-      assert.ok(r.first && r.second, 'the playhead moves bar to bar');
-      assert.equal(r.stopped.playing, false);
-      assert.equal(r.after, 'Play');
-      assert.ok(r.inBarMenu);
-    },
-  },
-
-  {
     name: 'gestures: swipe a bar to delete / duplicate, swipe sheets and panels closed',
     async run() {
       const { sleep, bars, steps, swipe } = E2E;
@@ -1043,7 +1011,7 @@ export default [
       await swipe(document.querySelector('.sheet-h'), 0, 220);
       out.sheetClosed = !document.querySelector('.sheet-wrap.open');
       // a panel swiped down by its header closes
-      E2E.dock(/Bank/).click(); await sleep(350);
+      E2E.dock(/Words/).click(); await sleep(350);
       await swipe(document.querySelector('#panel .ph'), 0, 200);
       await sleep(250);
       out.panelClosed = document.querySelector('#panel').hidden;
@@ -1133,7 +1101,7 @@ export default [
       assert.equal(r.applied, 'Late · · · night, · · · pen · · · tight, city lights glow · · ·');
       assert.match(r.toast, /“On the beat” appliedUndo/);
       assert.ok(r.undone.startsWith('Late'), r.undone);
-      assert.deepEqual(r.barMenu, ['Rhythm…', 'Hear this bar', 'Rehearse this section', 'Hear all bars', 'Insert bar above', 'Insert bar below', 'Clear bar', 'Move to bar bank', 'Delete bar']);
+      assert.deepEqual(r.barMenu, ['Rhythm…', 'Insert bar above', 'Insert bar below', 'Clear bar', 'Move to bar bank', 'Delete bar']);
       assert.deepEqual(r.flows.slice(0, 4), ['Spread evenly', 'One syllable per step', 'Fit to the beat', 'My flow']);
       assert.ok(r.flows.includes('Straight 8ths'));
     },
@@ -1155,7 +1123,7 @@ export default [
       // name one
       await open();
       document.querySelector('[data-a="fmenu"]').click(); await sleep(300);
-      menu(/Versions/).click(); await sleep(400);
+      menu(/^More…/).click(); await sleep(300); menu(/^Versions/).click(); await sleep(400);
       document.querySelector('.sheet [data-a="vsave"]').click(); await sleep(350);
       const f = document.querySelector('.sheet input'); f.value = 'Draft 1'; f.form.requestSubmit(); await sleep(400);
       const named = steps(bars()[0]);
@@ -1163,7 +1131,7 @@ export default [
       cell(bars()[0], 3).click(); await sleep(80); await type('zz'); await sleep(200);
       out.changed = steps(bars()[0]) !== named;
       document.querySelector('[data-a="fmenu"]').click(); await sleep(300);
-      menu(/Versions/).click(); await sleep(400);
+      menu(/^More…/).click(); await sleep(300); menu(/^Versions/).click(); await sleep(400);
       out.list = [...document.querySelectorAll('.vlist .row-t')].map((x) => x.textContent);
       [...document.querySelectorAll('.vlist .row')].find((x) => /Draft 1/.test(x.textContent)).click(); await sleep(400);
       out.preview = !!document.querySelector('.vtext p');
@@ -1172,7 +1140,7 @@ export default [
       out.afterRestore = (await versions()).map((v) => v.name || v.reason);
       // copy a version as a new song
       document.querySelector('[data-a="fmenu"]').click(); await sleep(300);
-      menu(/Versions/).click(); await sleep(400);
+      menu(/^More…/).click(); await sleep(300); menu(/^Versions/).click(); await sleep(400);
       [...document.querySelectorAll('.vlist .row')].find((x) => /Draft 1/.test(x.textContent)).click(); await sleep(400);
       document.querySelector('.sheet [data-a="vcopy"]').click(); await sleep(900);
       out.copyTitle = document.querySelector('.tb-t')?.textContent;
@@ -1224,13 +1192,13 @@ export default [
       return out;
     },
     check(r, assert) {
-      assert.deepEqual(r.create, ['New song', 'Freewrite', 'New project']);
+      assert.deepEqual(r.create, ['New song', 'Demo song', 'Freewrite', 'New project']);
       assert.match(r.rowSub || '', /1 song/);
       assert.equal(r.beatPanel, 'Beat');
       assert.equal(r.takesEmpty, 'No takes yet');
       assert.ok(r.noSwitchesInPanel);
       assert.deepEqual(r.options.slice(0, 2), ['Start the beat when I record', 'Count in']);
-      assert.deepEqual(r.songMenu, ['Rename', 'Status: Draft', 'Move to…', 'Duplicate', 'Hear all bars', 'Rehearse the song', 'Versions…', 'Share & export…', 'Delete song']);
+      assert.deepEqual(r.songMenu, ['Finish checklist', 'Rehearse the song', 'Share & export…', 'Move to…', 'More…', 'Delete song']);
       assert.deepEqual(r.sections, ['General', 'Writing', 'Sound & timing', 'Your data', 'About']);
     },
   },
@@ -1257,7 +1225,7 @@ export default [
       [...document.querySelectorAll('.flow-i .menu-i')].find((b) => /^Triplet$/.test(b.querySelector('span:not(.fdots)').textContent)).click(); await sleep(400);
       out.bar2 = { cells: bars()[1].querySelectorAll('.cell').length, filled: [...bars()[1].querySelectorAll('.ct')].filter((c) => c.textContent).length };
       // pocket check
-      document.querySelector('[data-a="pocket"]').click(); await sleep(300);
+      document.querySelector('#stat').click(); await sleep(300); document.querySelector('.sheet [data-a="pocket"]').click(); await sleep(300); document.querySelector('.sheet [data-close]').click(); await sleep(300); // the switch is in Song stats
       out.pocket = [...document.querySelectorAll('.bh .pk')].map((x) => x.textContent);
       out.offp = document.querySelectorAll('.cell.offp').length;
       // the same cadence over the whole verse: repeat badges, and the stats say where to switch up
@@ -1318,8 +1286,7 @@ export default [
       out.written = steps(B());
       out.movedOn = document.querySelector('.cell.act')?.closest('.blk').dataset.r === String(+B().dataset.r + 1);
       // hear the bar: its own playback, the playhead on it
-      B().querySelector('[data-a="bar-menu"]').click(); await sleep(300);
-      menu(/Hear this bar/).click();
+      B().querySelector('.bar-n').click(); // the bar number plays it
       // the bar pulses on the beats (it may be redrawn in between, so watch for a while)
       out.pulse = false;
       for (let i = 0; i < 12; i++) { await sleep(100); out.pulse = out.pulse || B().classList.contains('pa') || B().classList.contains('pb'); }
@@ -1346,7 +1313,7 @@ export default [
       await E2E.openSong(); await sleep(1000);
       out.noCoach = !document.querySelector('.coach'); // nothing pops up when a song opens
       // pocket check on: bars with stresses off the pocket get one chip, and it explains itself
-      document.querySelector('[data-a="pocket"]').click(); await sleep(300);
+      document.querySelector('#stat').click(); await sleep(300); document.querySelector('.sheet [data-a="pocket"]').click(); await sleep(300); document.querySelector('.sheet [data-close]').click(); await sleep(300); // the switch is in Song stats
       const bx = document.querySelector('.bh .bx');
       out.chip = bx && { text: bx.textContent, warn: bx.classList.contains('warn') };
       bx.click(); await sleep(300);
@@ -1482,13 +1449,15 @@ export default [
       // tapping it opens the song at that line, lit
       hit.click(); await sleep(400);
       out.jump = { song: location.hash.startsWith('#/e/'), found: !!document.querySelector('.blk.found'), line: document.querySelector('.blk.found .bline')?.textContent.replace(/·/g, '').toLowerCase() };
-      // the bank page: a bar into a new song
+      // the bank page: a bar into a new song (Select → Verse)
       location.hash = '#/b'; await sleep(400);
       out.bankPage = { title: document.querySelector('.tb-t').textContent, rows: document.querySelectorAll('#bl .row').length };
-      document.querySelector('#bl .row').click(); await sleep(300);
-      menu(/Add to a song/).click(); await sleep(300);
-      menu(/^New song/).click(); await sleep(700);
-      out.newSong = { bars: bars().length, line: bars()[0].querySelector('.bline').textContent.replace(/·/g, '').toLowerCase() };
+      document.querySelector('#bksel').click(); await sleep(200);
+      document.querySelector('#bl [data-pk]').click(); await sleep(200);
+      document.querySelector('[data-a="bksverse"]').click(); await sleep(300);
+      menu(/^New song/).click(); await sleep(300);
+      document.querySelector('.sheet form').requestSubmit(); await sleep(900);
+      out.newSong = { lines: bars().map((b) => b.querySelector('.bline').textContent.replace(/·/g, '').trim().toLowerCase()).filter(Boolean) };
       out.today3 = barsToday();
       // the rule of 100: a smaller target, hidden and shown again
       location.hash = '#/'; await sleep(400);
@@ -1540,7 +1509,7 @@ export default [
       assert.ok(r.jump.song && r.jump.found, 'opens at the line');
       assert.match(r.jump.line, /glow$/);
       assert.deepEqual(r.bankPage, { title: 'Bar bank', rows: 1 });
-      assert.deepEqual(r.newSong, { bars: 1, line: r.first });
+      assert.deepEqual(r.newSong, { lines: [r.first] });
       assert.equal(r.today3, 2);
       assert.equal(r.target, '2 / 25 bars today');
       assert.ok(r.hidden);
@@ -1600,10 +1569,10 @@ export default [
       out.cont = document.querySelector('.cont')?.textContent.replace(/\s+/g, ' ').trim();
       document.querySelector('.cont').click(); await sleep(600);
       out.contOpen = location.hash === `#/e/${song.id}`;
-      // status: Done from the song's menu, then the home filter
+      // status: Done from the song's Finish checklist, then the home filter
       document.querySelector('[data-a="fmenu"]').click(); await sleep(300);
-      menu(/^Status/).click(); await sleep(300);
-      menu(/^Done/).click(); await sleep(300);
+      menu(/^Finish checklist/).click(); await sleep(300);
+      document.querySelector('.sheet [data-fin="done"]').click(); await sleep(400);
       out.status = song.status;
       // rehearse the first section: the words light up as the beat reaches them
       [...document.querySelectorAll('.blk.label')][0].click(); await sleep(300);
@@ -1697,14 +1666,300 @@ export default [
     },
   },
   {
-    name: 'workshop: today’s three drills, scoring as you write, XP and personal bests, a full session, crystal ranks, badges, bank a bar, a streak shield, backups',
+    name: 'bank to demo: where bars went, unused only, by sound, build a verse, a demo with hooks from the bank, fill from bank, what fits here',
+    async run() {
+      const { sleep, menu } = E2E;
+      const out = {};
+      const song = S.files.find((f) => f.title === 'Late Night');
+      const add = async (text, tags) => { const b = await bankAdd(SH.spreadCells(text, 'even'), song); if (tags) { b.tags = tags; await saveNow('bars', b); } return b; };
+      await add('money on my mind', ['Hook']);
+      await add('always on the grind', ['Hook']);
+      await add('city lights glow');
+      await add('moving kind of slow');
+      await add('watch the eagles fly');
+      await add('reach up for the sky');
+      await add('lonely word orange');
+      const texts = (f, from = 0, to = 1e9) => f.sheet.slice(from, to).filter((r) => r.type === 'bar').map((r) => barView(r.cells).text.toLowerCase());
+      // the bank page: everything unused; by sound, the bars that rhyme together
+      location.hash = '#/b'; await sleep(400);
+      out.sub = document.querySelector('.tb-s')?.textContent;
+      document.querySelector('[data-view="sound"]').click(); await sleep(200);
+      out.groups = [...document.querySelectorAll('.bkg-w')].map((x) => x.textContent.split(' · ').sort().join(' '));
+      out.alone = document.querySelector('.bkg-n')?.textContent;
+      // build a verse from glow / slow: a new song, its first section, both bars
+      const gi = out.groups.indexOf('glow slow');
+      document.querySelectorAll('[data-a="bkverse"]')[gi].click(); await sleep(300);
+      menu(/^New song/).click(); await sleep(300);
+      document.querySelector('.sheet form').requestSubmit(); await sleep(900);
+      const vf = S.files.find((x) => x.id === location.hash.split('/')[2]);
+      out.verse = { labels: vf.sheet.filter((r) => r.type === 'label').map((r) => r.text), bars: texts(vf).sort(), toast: document.querySelector('#toast').textContent };
+      // back in the bank: those two are "in" that song; Unused only hides them
+      location.hash = '#/b'; await sleep(400);
+      document.querySelector('[data-view="list"]').click(); await sleep(200);
+      out.inSong = [...document.querySelectorAll('#bl .row.used .row-s')].map((x) => /in Verse/.test(x.textContent)).length;
+      document.querySelector('#bku').click(); await sleep(200);
+      out.unusedRows = document.querySelectorAll('#bl .row').length;
+      document.querySelector('#bku').click(); await sleep(200);
+      // a demo: + → Demo song, the shape, the hooks from the bank
+      location.hash = '#/'; await sleep(400);
+      document.querySelector('.fab[data-a="add"]').click(); await sleep(300);
+      menu(/^Demo song/).click(); await sleep(500);
+      out.setup = { title: document.querySelector('.sheet h2')?.textContent, shapes: document.querySelectorAll('#dms [data-shape]').length, hook: !!document.querySelector('#dmhook')?.checked };
+      document.querySelector('#dms [data-shape="vhvh"]').click(); await sleep(100);
+      out.parts = document.querySelector('#dmp').textContent;
+      document.querySelector('[data-a="dmgo"]').click(); await sleep(300);
+      document.querySelector('.sheet form').requestSubmit(); await sleep(1000);
+      const df = S.files.find((x) => x.id === location.hash.split('/')[2]);
+      const labelAt = (name, k = 1) => df.sheet.map((r, i) => (r.type === 'label' && r.text === name ? i : -1)).filter((i) => i >= 0)[k - 1];
+      const sec = (name, k) => { const a = labelAt(name, k); let z = a + 1; while (z < df.sheet.length && df.sheet[z].type !== 'label') z++; return texts(df, a + 1, z); };
+      out.demo = { title: df.title, status: df.status, labels: df.sheet.filter((r) => r.type === 'label').map((r) => r.text), bars: df.sheet.filter((r) => r.type === 'bar').length, hook1: sec('Hook', 1), hook2: sec('Hook', 2), verse1: sec('Verse 1').filter(Boolean).length };
+      // Verse 1 → Fill from bank: the unused bars left, rhyming pairs first
+      [...document.querySelectorAll('.blk.label')][0].click(); await sleep(300);
+      menu(/^Fill from bank/).click(); await sleep(500);
+      out.filled = sec('Verse 1').filter(Boolean);
+      // Insert from bar bank below "…sky" (or "…fly"): the rhyme for it comes first, under Fits here
+      const a = labelAt('Verse 1');
+      const r2 = df.sheet.findIndex((r, i) => i > a && r.type === 'bar' && /(sky|fly)$/.test(barView(r.cells).text));
+      const pair = /sky$/.test(barView(df.sheet[r2].cells).text) ? 'fly' : 'sky';
+      const blk = [...document.querySelectorAll('.blk')].find((b) => +b.dataset.r === r2) || document.querySelectorAll('.blk.bar')[r2 - a - 1];
+      blk.querySelector('[data-a="bar-menu"]').click(); await sleep(300);
+      menu(/Insert from bar bank/).click(); await sleep(400);
+      out.fits = { head: document.querySelector('#bpl .sec-h')?.firstChild.textContent.trim(), first: new RegExp(`${pair}$`).test(document.querySelector('#bpl .row .row-t')?.textContent || ''), why: document.querySelector('#bpl .tag.fit')?.textContent, fit: document.querySelector('#bpfit')?.checked };
+      closeAllSheets(); await sleep(200);
+      // home: the demo's row says how far along it is
+      location.hash = '#/'; await sleep(400);
+      out.row = [...document.querySelectorAll('#songl .row')].find((x) => x.querySelector('.row-t').textContent.startsWith('Demo'))?.querySelector('.row-s').textContent;
+      return out;
+    },
+    check(r, assert) {
+      assert.match(r.sub, /7 bars · 7 unused/);
+      assert.ok(r.groups.includes('glow slow') && r.groups.includes('grind mind') && r.groups.includes('fly sky'), `groups: ${r.groups}`);
+      assert.match(r.alone || '', /1 bar with no rhyme partner/);
+      assert.deepEqual(r.verse, { labels: ['Verse'], bars: ['city lights glow', 'moving kind of slow'], toast: '2 bars from the bank, fitted to the beatUndo' });
+      assert.equal(r.inSong, 2);
+      assert.equal(r.unusedRows, 5);
+      assert.deepEqual(r.setup, { title: 'New demo song', shapes: 3, hook: true });
+      assert.equal(r.parts, 'Verse 1 16 · Hook 8 · Verse 2 16 · Hook 8 — 48 bars');
+      assert.equal(r.demo.title, 'Demo');
+      assert.equal(r.demo.status, 'draft');
+      assert.deepEqual(r.demo.labels, ['Verse 1', 'Hook', 'Verse 2', 'Hook']);
+      assert.equal(r.demo.bars, 48);
+      assert.equal(r.demo.hook1.length, 8);
+      assert.deepEqual([...new Set(r.demo.hook1)].sort(), ['always on the grind', 'money on my mind'], 'the hook: the Hook bars, repeated');
+      assert.deepEqual(r.demo.hook2, r.demo.hook1, 'both hooks the same');
+      assert.equal(r.demo.verse1, 0);
+      assert.deepEqual([...r.filled.slice(0, 2)].sort(), ['reach up for the sky', 'watch the eagles fly'], 'a rhyming pair first');
+      assert.deepEqual(r.filled.slice(2), ['lonely word orange'], 'then what’s left; bars in songs already stay out');
+      assert.deepEqual(r.fits, { head: 'Fits here', first: true, why: r.fits.why, fit: true });
+      assert.match(r.fits.why || '', /^rhymes with/);
+      assert.match(r.row || '', /^19 of 48 bars · /);
+    },
+  },
+  {
+    name: 'demo workflow: linked hooks, Flow into a section, harvest into a section, finish checklist, Continue’s next step, bank views / order / select, drills for the demo, the week',
+    audio: true,
+    async run() {
+      const { sleep, menu } = E2E;
+      if (!(await E2E.audioRuns())) return { skipped: 'audio clock does not run here' };
+      const out = {};
+      syl.online = false;
+      const song = S.files.find((f) => f.title === 'Late Night');
+      const add = async (text, tags) => { const b = await bankAdd(SH.spreadCells(text, 'even'), song); if (tags) { b.tags = tags; await saveNow('bars', b); } return b; };
+      await add('money on my mind', ['Hook']);
+      await add('always on the grind', ['Hook']);
+      await add('city lights glow');
+      await add('moving kind of slow', ['Multi']);
+      const texts = (f, a, z) => f.sheet.slice(a, z).filter((r) => r.type === 'bar').map((r) => barView(r.cells).text.toLowerCase());
+      // a demo, its hooks from the bank, linked
+      document.querySelector('.fab[data-a="add"]').click(); await sleep(300);
+      menu(/^Demo song/).click(); await sleep(500);
+      document.querySelector('#dms [data-shape="vhvh"]').click(); await sleep(100);
+      document.querySelector('[data-a="dmgo"]').click(); await sleep(300);
+      document.querySelector('.sheet form').requestSubmit(); await sleep(1000);
+      const df = S.files.find((x) => x.id === location.hash.split('/')[2]);
+      const labels = () => df.sheet.map((r, i) => (r.type === 'label' ? i : -1)).filter((i) => i >= 0);
+      const sec = (name, k = 1) => { const a = labels().filter((i) => df.sheet[i].text === name)[k - 1]; let z = a + 1; while (z < df.sheet.length && df.sheet[z].type !== 'label') z++; return texts(df, a + 1, z); };
+      const labelEl = (name, k = 1) => [...document.querySelectorAll('.blk.label')].filter((b) => b.textContent.startsWith(name))[k - 1];
+      out.linked = document.querySelectorAll('.blk.label .lnk').length;
+      // the empty verses fold to one row each; the section map; a visible ⋯ on every label
+      out.fold = { rows: document.querySelectorAll('.blk.fold').length, text: document.querySelector('.blk.fold .fold-m b')?.textContent, hidden: document.querySelectorAll('.blk.hid').length, map: [...document.querySelectorAll('#smap .sm-c span')].map((x) => x.textContent), more: document.querySelectorAll('.blk.label .lb-more').length };
+      document.querySelectorAll('.blk.fold [data-a="fold-open"]')[1].click(); await sleep(300);
+      out.unfold = { rows: document.querySelectorAll('.blk.fold').length, hidden: document.querySelectorAll('.blk.hid').length };
+      // clear the first hook's first bar: the second hook follows
+      const h1 = labels().find((i) => df.sheet[i].text === 'Hook');
+      document.querySelector(`.blk[data-r="${h1 + 1}"] [data-a="bar-menu"]`).click(); await sleep(300);
+      menu(/^Clear bar/).click(); await sleep(400);
+      out.follow = { h1: sec('Hook', 1)[0], h2: sec('Hook', 2)[0], rest: sec('Hook', 2)[1] };
+      // unlink: the label menu, and the marks go
+      labelEl('Hook', 2).click(); await sleep(300);
+      out.menu = [...document.querySelectorAll('.sheet .menu-i span')].map((x) => x.textContent);
+      menu(/^Unlink/).click(); await sleep(300);
+      out.unlinked = document.querySelectorAll('.blk.label .lnk').length;
+      // Flow into Verse 1: each line into its next empty bar
+      labelEl('Verse 1').click(); await sleep(300);
+      menu(/^Write in Flow/).click(); await sleep(500);
+      out.flowIntro = document.querySelector('#fmintro')?.textContent.slice(0, 13);
+      const inp = () => document.querySelector('#fmin');
+      const write = (v) => { inp().value = v; inp().dispatchEvent(new Event('input', { bubbles: true })); };
+      const enter = () => inp().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      write('pen to the paper every night'); enter(); await sleep(100);
+      write('turning all the dark into light'); enter(); await sleep(100);
+      document.querySelector('#fmdone').click(); await sleep(600);
+      out.verse1 = sec('Verse 1').slice(0, 3);
+      // the harvest, into another section of this song: Verse 2
+      document.querySelectorAll('.hv-l')[0].click(); document.querySelectorAll('.hv-l')[1].click(); await sleep(100);
+      document.querySelector('[data-a="hvinto"]').click(); await sleep(300);
+      menu(/^Demo · Verse 2/).click(); await sleep(600);
+      out.verse2 = sec('Verse 2').slice(0, 3);
+      out.intoToast = document.querySelector('#toast').textContent;
+      // the finish checklist: six steps, the first not done; Rehearse ticks its step
+      document.querySelector('[data-a="fmenu"]').click(); await sleep(300);
+      out.finHint = menu(/^Finish checklist/)?.textContent;
+      menu(/^Finish checklist/).click(); await sleep(300);
+      out.fin = { steps: document.querySelectorAll('.fin .row').length, done: document.querySelectorAll('.fin .row.on').length };
+      document.querySelector('[data-fin="rehearse"]').click(); await sleep(800);
+      out.rehearsing = !!document.querySelector('.rehm');
+      document.querySelector('#rhdone')?.click(); await sleep(300);
+      out.rehearsed = !!(df.finish && df.finish.rehearsed);
+      // a section can be recorded on its own
+      labelEl('Verse 2').click(); await sleep(300);
+      out.recItem = !!menu(/^Record this section/);
+      closeAllSheets(); await sleep(200);
+      // home: Continue says what's next — Verse 1's empty bars — and fills them from the bank
+      location.hash = '#/'; await sleep(500);
+      out.next = document.querySelector('.cont-next')?.textContent.replace(/\s+/g, ' ').trim();
+      out.today = { card: !!document.querySelector('.today .cont') && !!document.querySelector('.today .reps'), write: document.querySelector('.cont-next [data-a="cflow"]')?.textContent.trim() };
+      document.querySelector('.cont-next [data-a="cfill"]').click(); await sleep(1000);
+      out.filled = sec('Verse 1').filter(Boolean).length;
+      // one tap from home: Flow into Verse 1, its empty bars the goal
+      location.hash = '#/'; await sleep(500);
+      document.querySelector('.cont-next [data-a="cflow"]').click(); await sleep(1000);
+      out.oneTap = { flow: !!document.querySelector('.flowm'), goal: document.querySelector('#fmgoal')?.textContent, into: document.querySelector('#fmintro')?.textContent.slice(0, 13) };
+      document.querySelector('#fmdone').click(); await sleep(400);
+      // the bank: by tag, by song, an order, picking several
+      location.hash = '#/b'; await sleep(400);
+      document.querySelector('[data-view="tag"]').click(); await sleep(200);
+      out.byTag = [...document.querySelectorAll('.bkg-t')].map((x) => x.textContent);
+      document.querySelector('[data-view="song"]').click(); await sleep(200);
+      out.bySong = [...document.querySelectorAll('.bkg-t')].map((x) => x.textContent);
+      document.querySelector('[data-view="list"]').click(); await sleep(200);
+      // the grids: a row's steps under its words; then one big, against a pattern, played
+      document.querySelector('#bkgr').click(); await sleep(200);
+      out.colors = { rows: document.querySelectorAll('#bl .row.rc').length, cells: document.querySelectorAll('#bl .cell.rh').length > 0 };
+      out.grids = { rows: document.querySelectorAll('#bl .bk-grid').length, cells: document.querySelector('#bl .bk-grid').children.length, words: [...document.querySelectorAll('#bl .bk-grid')].some((g) => [...g.querySelectorAll('.ct')].some((c) => c.textContent)), drums: document.querySelectorAll('#bl .bk-grid .dr i').length > 0 };
+      document.querySelector('#bl .row').click(); await sleep(300);
+      menu(/^See the grid/).click(); await sleep(300);
+      const big = () => document.querySelector('.sheet .bk-grid.big');
+      out.big = { cells: big().children.length, stressed: big().querySelectorAll('.ct.s1').length > 0, picked: document.querySelectorAll('#bkgp .chip.on').length };
+      document.querySelectorAll('#bkgp [data-pat]')[1].click(); await sleep(200);
+      out.big.pat = S.settings.bankPat === document.querySelectorAll('#bkgp [data-pat]')[1].dataset.pat;
+      document.querySelector('[data-a="bkgplay"]').click(); await sleep(700);
+      out.big.playing = FP.audio.state().playing && !!big().querySelector('.cell.now');
+      closeAllSheets(); await sleep(300);
+      out.big.stopped = !FP.audio.state().playing;
+      document.querySelector('#bkgr').click(); await sleep(200);
+      document.querySelector('#bks').click(); await sleep(200);
+      out.sort = { label: document.querySelector('#bks').textContent, first: document.querySelector('#bl .row-t').textContent };
+      document.querySelector('#bks').click(); document.querySelector('#bks').click(); document.querySelector('#bks').click(); await sleep(200);
+      document.querySelector('#bksel').click(); await sleep(200);
+      const pks = document.querySelectorAll('#bl [data-pk]');
+      pks[0].click(); await sleep(100); document.querySelectorAll('#bl [data-pk]')[1].click(); await sleep(100);
+      out.picked = document.querySelector('#bkn').textContent;
+      document.querySelector('[data-a="bkstag"]').click(); await sleep(300);
+      document.querySelector('#btgs [data-t="Punchline"]').click(); await sleep(300);
+      document.querySelector('.sheet [data-close].btn').click(); await sleep(500);
+      out.bulkTagged = S.bars.filter((b) => (b.tags || []).includes('Punchline')).length;
+      document.querySelector('#bksel').click(); await sleep(200);
+      document.querySelectorAll('#bl [data-pk]')[0].click(); await sleep(100);
+      document.querySelector('[data-a="bksdel"]').click(); await sleep(400);
+      out.deleted = S.bars.length;
+      E2E.toastAct().click(); await sleep(400);
+      out.restored = S.bars.length;
+      // the Workshop: drills for the demo; the bars go into it
+      location.hash = '#/w'; await sleep(500);
+      out.forDemo = { head: [...document.querySelectorAll('.sec-h')].map((h) => h.firstChild.textContent.trim()).find((t) => /^For /.test(t)), rows: [...document.querySelectorAll('[data-a="wsdemo"]')].map((r) => r.dataset.id) };
+      document.querySelector('[data-a="wsdemo"][data-id="steady"]').click(); await sleep(300);
+      out.drillFor = document.querySelector('.drl-for')?.textContent;
+      const din = () => document.querySelector('#din');
+      for (const l of ['Late night pen tight city lights glow', 'Every single syllable is counted in the flow', 'Kick on the one and the snare on the two', 'Every word I write is a window into you', 'Say it how I feel it let the rhythm take control', 'Pressure make a diamond every bar a piece of soul', 'Running through the city with the window rolled down low', 'Every little moment that I had I let it go']) {
+        if (document.querySelector('.drl.done')) break;
+        din().value = l; din().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); await sleep(80);
+      }
+      if (!document.querySelector('.drl.done')) { document.querySelector('#dend').click(); }
+      await sleep(600);
+      const n2 = sec('Verse 2').filter(Boolean).length;
+      document.querySelector('#dsend').click(); await sleep(300);
+      out.sendTo = [...document.querySelectorAll('.sheet .menu-i span')].map((x) => x.textContent).filter((t) => t.includes('·')).length;
+      menu(/^Demo · Verse 2/).click(); await sleep(1000);
+      out.sent = sec('Verse 2').filter(Boolean).length - n2;
+      // the week: the demo, and how far it got
+      closeAllSheets(); await sleep(200);
+      recapSheet(); await sleep(300);
+      out.week = [...document.querySelectorAll('.sheet .row')].map((r) => r.textContent).find((t) => t.startsWith('Demo'));
+      // a new song: after a bar ending on "night", the strip offers the banked bar that rhymes
+      closeAllSheets(); await sleep(200);
+      await add('shining so bright');
+      location.hash = '#/'; await sleep(300);
+      await quickFile(); await sleep(700);
+      const cin = () => document.querySelector('#cin');
+      cin().value = 'walking in the night '; cin().dispatchEvent(new Event('input', { bubbles: true }));
+      cin().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); await sleep(1200);
+      out.strip = [...document.querySelectorAll('#strip .bkc')].map((x) => x.textContent);
+      document.querySelector('#strip .bkc')?.click(); await sleep(400);
+      out.stripIn = S.cur.sheet.filter((x) => x.type === 'bar').map((x) => barView(x.cells).text.toLowerCase()).filter(Boolean);
+      // its row: the bars, then (all written) the next step
+      return out;
+    },
+    check(r, assert) {
+      assert.equal(r.linked, 2, 'both hooks marked linked');
+      assert.deepEqual(r.fold, { rows: 2, text: '16 empty bars', hidden: 30, map: ['Verse 1', 'Hook', 'Verse 2', 'Hook'], more: 4 });
+      assert.deepEqual(r.unfold, { rows: 1, hidden: 15 });
+      assert.deepEqual(r.follow, { h1: '', h2: '', rest: r.follow.rest });
+      assert.ok(r.follow.rest, 'the rest of the hook stays');
+      assert.ok(r.menu.includes('Write in Flow') && r.menu.includes('Record this section') && r.menu.includes('Unlink'), r.menu.join(', '));
+      assert.equal(r.unlinked, 0);
+      assert.equal(r.flowIntro, 'Into Verse 1:');
+      assert.deepEqual(r.verse1, ['pen to the paper every night', 'turning all the dark into light', '']);
+      assert.deepEqual(r.verse2, ['pen to the paper every night', 'turning all the dark into light', '']);
+      assert.match(r.intoToast, /^2 bars into “Verse 2”, fitted to the beatUndo$/);
+      assert.match(r.finHint || '', /Next: write/);
+      assert.deepEqual(r.fin, { steps: 6, done: 0 });
+      assert.ok(r.rehearsing && r.rehearsed, 'Rehearse from the checklist ticks it');
+      assert.ok(r.recItem);
+      assert.match(r.next || '', /^Verse 1 · 14 bars to write/);
+      assert.equal(r.filled, 4, 'two lines from Flow, two bars from the bank');
+      assert.deepEqual(r.today, { card: true, write: 'Write Verse 1' });
+      assert.deepEqual(r.oneTap, { flow: true, goal: '0/12 bars', into: 'Into Verse 1:' });
+      assert.deepEqual(r.colors, { rows: 4, cells: true });
+      assert.deepEqual(r.strip, ['shining so bright']);
+      assert.deepEqual(r.stripIn, ['walking in the night', 'shining so bright']);
+      assert.deepEqual(r.byTag, ['Hook', 'Multi', 'No tag yet']);
+      assert.ok(r.bySong.includes('In Demo'), r.bySong.join(', '));
+      assert.deepEqual(r.grids, { rows: 4, cells: 16, words: true, drums: true });
+      assert.deepEqual(r.big, { cells: 16, stressed: true, picked: 1, pat: true, playing: true, stopped: true });
+      assert.equal(r.sort.label, 'Oldest');
+      assert.equal(r.sort.first, 'money on my mind');
+      assert.equal(r.picked, '2 picked');
+      assert.equal(r.bulkTagged, 2);
+      assert.deepEqual([r.deleted, r.restored], [3, 4]);
+      assert.equal(r.forDemo.head, 'For Demo');
+      assert.ok(r.forDemo.rows.includes('steady'), r.forDemo.rows.join(','));
+      assert.equal(r.drillFor, 'For Demo');
+      assert.equal(r.sendTo, 4, 'just the demo’s sections');
+      assert.ok(r.sent >= 6, `${r.sent} bars sent`);
+      assert.match(r.week || '', /of 48 bars · up \d+ this week/);
+    },
+  },
+  {
+    name: 'workshop: today’s three drills, scoring as you write, XP and personal bests, a full session, bank a bar, old shielded days, backups',
     async run() {
       const { sleep } = E2E;
       const out = {};
       syl.online = false; // scored by spelling alone: the same every run
+      // today's three are picked by the date; Steady is run on its own below (not as part of the session), so not one of them
+      todayDrills(); if (S.ws.today.ids.includes('steady')) S.ws.today.ids = S.ws.today.ids.map((id) => (id === 'steady' ? 'switch' : id));
       out.home = document.querySelector('[data-go="#/w"] .row-s')?.textContent;
       location.hash = '#/w'; await sleep(500);
-      out.rank = document.querySelector('.wsr b')?.textContent;
       out.today = document.querySelectorAll('.ws .list')[0].querySelectorAll('[data-a="wsd"]').length;
       out.go = document.querySelector('[data-a="wsgo"]').textContent.trim();
       const inp = () => document.querySelector('#din');
@@ -1722,7 +1977,7 @@ export default [
       out.back = { value: inp().value, lines: document.querySelectorAll('.drl-l').length };
       inp().value = '';
       await write(BARS);
-      out.steady = { done: !!document.querySelector('.drl.done'), score: +document.querySelector('.res-ring b').textContent, xp: document.querySelector('.res-xp b').textContent, pb: document.querySelector('.res-pb').textContent, best: S.ws.best.steady, bars: barsToday() - bars0, badges: Object.keys(S.ws.badges) };
+      out.steady = { done: !!document.querySelector('.drl.done'), score: +document.querySelector('.res-ring b').textContent, xp: document.querySelector('.res-xp b').textContent, pb: document.querySelector('.res-pb').textContent, best: S.ws.best.steady, bars: barsToday() - bars0 };
       out.target = target;
       // a bar into the bank, tagged with its skill
       const nb = S.bars.length;
@@ -1756,37 +2011,25 @@ export default [
         const next = document.querySelector('#dnext');
         if (next) { next.click(); await sleep(300); }
       }
-      out.session = { banner: [...document.querySelectorAll('.res-up b')].map((b) => b.textContent), sessions: S.ws.sessions, shields: S.ws.shields, bonus: S.ws.bonus, gained: totalXp() - xp0 > 20, badge: !!S.ws.badges.session };
+      out.session = { banner: [...document.querySelectorAll('.res-up b')].map((b) => b.textContent), sessions: S.ws.sessions, bonus: S.ws.bonus, gained: totalXp() - xp0 > 20 };
       drillOpen.close(); await sleep(400);
       out.after = { go: document.querySelector('[data-a="wsgo"]').textContent.trim(), disabled: document.querySelector('[data-a="wsgo"]').disabled, done: document.querySelectorAll('.wsd-done').length };
-      out.badgesShown = document.querySelectorAll('.bdg.on').length === Object.keys(S.ws.badges).length;
 
-      // ranks: more XP, a new crystal
-      S.ws.xp.rhyme = 500;
-      rerender(); await sleep(300);
-      out.rank2 = document.querySelector('.wsr b').textContent;
-      document.querySelector('[data-a="wsranks"]').click(); await sleep(300);
-      out.ranks = [...document.querySelectorAll('.ranks .row-t')].map((x) => x.textContent);
-      out.you = document.querySelector('.ranks .row.on .row-t')?.textContent;
-      closeAllSheets(); await sleep(300);
-
-      // a streak shield: yesterday missed, the two days before at the target
+      // streak shields are retired, but a day one covered still keeps the streak
       const t = repTarget(), d = (n) => addDays(dayKey(), n);
       S.reps.days[d(-3)] = t; S.reps.days[d(-2)] = t; delete S.reps.days[d(-1)];
-      S.ws.shields = 1; delete S.ws.badges.shield;
       out.streak0 = streak();
-      location.hash = '#/'; await sleep(500);
-      out.shield = { streak: streak(), shields: S.ws.shields, covered: !!S.ws.shielded[d(-1)], badge: !!S.ws.badges.shield, toast: document.querySelector('#toast').textContent };
+      S.ws.shielded[d(-1)] = 1;
+      out.streak1 = streak();
 
       // backups: the better of each side
-      const m = mergeWs({ ...wsNew(), xp: { rhyme: 10, flow: 90 }, best: { chain: 40 }, badges: { first: 1 } }, { xp: { rhyme: 70, flow: 5 }, best: { chain: 60, pocket: 30 }, badges: { flawless: 2 }, sessions: 3 });
-      out.merge = { xp: m.xp, best: m.best, badges: Object.keys(m.badges).sort(), sessions: m.sessions };
+      const m = mergeWs({ ...wsNew(), xp: { rhyme: 10, flow: 90 }, best: { chain: 40 } }, { xp: { rhyme: 70, flow: 5 }, best: { chain: 60, pocket: 30 }, sessions: 3 });
+      out.merge = { xp: m.xp, best: m.best, sessions: m.sessions };
       out.inBackup = !!backupData().workshop;
       return out;
     },
     check(r, assert) {
-      assert.equal(r.home, 'Quartz · 0 of 3 drills today');
-      assert.equal(r.rank, 'Quartz');
+      assert.match(r.home, /0 of 3 drills/);
       assert.equal(r.today, 3);
       assert.equal(r.go, 'Start today’s session');
       assert.match(r.live, /drl-l (no|part)/, 'a 1-syllable bar is marked off target');
@@ -1797,7 +2040,6 @@ export default [
       assert.equal(r.steady.pb, 'Your first score on this one');
       assert.equal(r.steady.best, r.steady.score);
       assert.ok(r.steady.bars >= 8, 'drill bars count toward the rule of 100');
-      assert.ok(r.steady.badges.includes('first'));
       assert.deepEqual(r.bank, { added: 1, tags: ['Flow'], text: 'Late night pen tight city lights glow' });
       assert.match(r.again, /less for the same drill again today/);
       assert.equal(r.clock0, '1:00');
@@ -1806,18 +2048,12 @@ export default [
       assert.ok(r.chainDone);
       assert.ok(r.session.banner.includes('Session done'), JSON.stringify(r.session.banner));
       assert.equal(r.session.sessions, 1);
-      assert.equal(r.session.shields, 1);
       assert.equal(r.session.bonus, 20);
-      assert.ok(r.session.gained && r.session.badge);
+      assert.ok(r.session.gained);
       assert.deepEqual(r.after, { go: 'Today’s session is done', disabled: true, done: 3 });
-      assert.ok(r.badgesShown);
-      assert.equal(r.rank2, 'Citrine');
-      assert.deepEqual(r.ranks, ['Quartz', 'Amethyst', 'Citrine', 'Topaz', 'Sapphire', 'Emerald', 'Ruby', 'Diamond']);
-      assert.equal(r.you, 'Citrine');
       assert.equal(r.streak0, 0, 'yesterday missed: no streak');
-      assert.deepEqual({ ...r.shield, toast: undefined }, { streak: 3, shields: 0, covered: true, badge: true, toast: undefined });
-      assert.match(r.shield.toast, /Streak shield used/);
-      assert.deepEqual(r.merge, { xp: { rhyme: 70, flow: 90, range: 0 }, best: { chain: 60, pocket: 30 }, badges: ['first', 'flawless'], sessions: 3 });
+      assert.equal(r.streak1, 3, 'a day an old shield covered still counts');
+      assert.deepEqual(r.merge, { xp: { rhyme: 70, flow: 90, range: 0 }, best: { chain: 60, pocket: 30 }, sessions: 3 });
       assert.ok(r.inBackup);
     },
   },
