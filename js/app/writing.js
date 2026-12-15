@@ -679,6 +679,7 @@ function writingRows() {
   return `<ul class="list">
     ${workshopRow()}
     <li class="row" data-a="fwopen"><span class="row-ic accent">${icon('pen')}</span><div class="row-main"><div class="row-t">${esc(p ? p.name : 'Freewrites')}</div><div class="row-s">${fws.length ? `${plural(fws.length, 'freewrite')} · last ${ago(lastFw)}` : 'Write without stopping over a beat'}</div></div></li>
+    <li class="row" data-go="#/beats"><span class="row-ic">${icon('drum')}</span><div class="row-main"><div class="row-t">Beats</div><div class="row-s">${S.beatN ? `${plural(S.beatN, 'beat')} · tempo, key, drums and sections read` : 'Your beat library — tempo, key and drums read for you'}</div></div></li>
     <li class="row" data-go="#/b"><span class="row-ic">${icon('bank')}</span><div class="row-main"><div class="row-t">Bar bank</div><div class="row-s">${S.bars.length ? `${plural(S.bars.length, 'bar')} saved` : 'Bars you move out of songs, kept for later'}</div></div></li>
   </ul>`;
 }
@@ -788,12 +789,13 @@ async function freewriteSetup() {
     title: 'Freewrite',
     cls: 'fwset',
     html: `<div class="sec-h">Beat</div>
-      <div class="chips" id="fwb">${beats.map((b) => `<button class="chip sm" data-track="${b.id}">${icon('rhyme', 'sm')}${esc(b.name)}</button>`).join('')}${pats.map((p) => `<button class="chip sm" data-pat="${p.id}">${icon('drum', 'sm')}${esc(p.name)}</button>`).join('')}</div>
+      <div class="chips" id="fwb">${beats.length > 1 ? `<button class="chip sm" data-a="fwrand" title="Any of your beats — the unused ones more likely">${icon('loop', 'sm')}Random beat</button>` : ''}${beats.map((b) => `<button class="chip sm" data-track="${b.id}">${icon('rhyme', 'sm')}${esc(b.name)} <small>${b.bpm}</small></button>`).join('')}${pats.map((p) => `<button class="chip sm" data-pat="${p.id}">${icon('drum', 'sm')}${esc(p.name)}</button>`).join('')}</div>
       <div class="set-row" id="fwt"><div><div class="lbl">Tempo</div><div class="sub" id="fwts"></div></div><div class="bpm"><button class="icon-btn" data-a="fwdn" aria-label="Slower">${icon('minus')}</button><span class="bpm-v"><b id="fwbpm"></b><span>BPM</span></span><button class="icon-btn" data-a="fwup" aria-label="Faster">${icon('plus')}</button></div></div>
       <div class="sec-h">Goal</div>
       <div class="chips" id="fwg">${FW_GOALS.map(([l, i]) => `<button class="chip sm" data-g="${i}">${esc(i === 4 ? `Today’s ${repTarget()}` : l)}</button>`).join('')}</div>
       <button class="btn primary block fw-go" data-a="fwstart">${icon('pen', 'sm')}Start freewriting</button>`,
     actions: {
+      fwrand: () => { const b = randomBeat(beats.filter((x) => x.id !== pick.track)); if (b) { pick = { track: b.id }; draw(); toast(`${b.name} · ${b.bpm} BPM`); } },
       fwdn: () => { bpm = clamp(bpm - 1, 50, 200); draw(); },
       fwup: () => { bpm = clamp(bpm + 1, 50, 200); draw(); },
       fwstart: async () => {

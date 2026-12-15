@@ -257,9 +257,9 @@
 
   /**
    * Hear where bar 1 of an imported beat falls: `bars` bars of it from `offset`, with a click on
-   * every beat on top. Returns a stop function.
+   * every beat on top (or without, `click: false`, for just a listen). Returns a stop function.
    */
-  function previewBeat({ buffer, offset, bpm, bars = 2 }) {
+  function previewBeat({ buffer, offset, bpm, bars = 2, click = true }) {
     ensure();
     stop();
     const t0 = ctx.currentTime + 0.1, beat = 60 / bpm, srcs = [];
@@ -270,7 +270,7 @@
     src.start(t0, Math.max(0, offset));
     src.stop(t0 + bars * 4 * beat);
     srcs.push(src);
-    for (let i = 0; i < bars * 4; i++) voices.click(t0 + i * beat, i % 4 === 0);
+    if (click) for (let i = 0; i < bars * 4; i++) voices.click(t0 + i * beat, i % 4 === 0);
     return () => srcs.forEach((x) => { try { x.stop(); } catch (e) { /* done */ } });
   }
 

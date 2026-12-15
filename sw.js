@@ -1,8 +1,8 @@
 /* FlowPad service worker — offline app shell. Bump VERSION when files change. */
-const VERSION = 'flowpad-v36';
+const VERSION = 'flowpad-v37';
 const SHELL = [
-  './', 'index.html', 'privacy.html', 'css/styles.css', 'js/db.js', 'js/syllables.js', 'js/words.js', 'js/sheet.js', 'js/structure.js', 'js/cadence.js', 'js/mix.js', 'js/mix-worker.js', 'js/audio.js', 'js/voice.js', 'js/zip.js',
-  'js/app/core.js', 'js/app/library.js', 'js/app/versions.js', 'js/app/editor.js', 'js/app/editor-audio.js', 'js/app/flow.js', 'js/app/writing.js', 'js/app/workshop.js', 'js/app/demo.js', 'js/app/boot.js',
+  './', 'index.html', 'privacy.html', 'css/styles.css', 'js/db.js', 'js/syllables.js', 'js/words.js', 'js/sheet.js', 'js/structure.js', 'js/cadence.js', 'js/mix.js', 'js/beatscan.js', 'js/mix-worker.js', 'js/audio.js', 'js/voice.js', 'js/zip.js',
+  'js/app/core.js', 'js/app/library.js', 'js/app/versions.js', 'js/app/editor.js', 'js/app/editor-audio.js', 'js/app/flow.js', 'js/app/writing.js', 'js/app/workshop.js', 'js/app/demo.js', 'js/app/beats.js', 'js/app/boot.js',
   'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
 ];
 

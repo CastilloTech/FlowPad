@@ -33,6 +33,12 @@ async function load() {
   const wk = kv.find((x) => x.id === 'workshop');
   S.ws = { ...wsNew(), ...(wk && wk.xp ? wk : {}) };
   S.bars = await db.all('bars');
+  // the beat library: how many, and what the Pocket drill can play (the blobs stay in the database)
+  const beats = await db.all('beats');
+  S.beatN = beats.length;
+  S.beatsLite = [];
+  beats.forEach(beatLite);
+  getBeatLog(); // how far off the suggested cuts usually are
   if (st) Object.assign(S.settings, st);
   S.projects = projects;
   // the old "Scratchpad" (where new songs went) is now just Songs

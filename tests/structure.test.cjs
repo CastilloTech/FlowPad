@@ -42,7 +42,8 @@ test('tempo: a kick on every beat, at any sample rate, is that tempo', () => {
       let ph = 0;
       for (let i = 0; i < 0.32 * rate; i++) { const u = i / rate; ph += (2 * Math.PI * (u < 0.15 ? 120 * (45 / 120) ** (u / 0.15) : 45)) / rate; x[Math.floor(((b * 60) / 90) * rate) + i] += 0.9 * (0.001 / 0.9) ** Math.min(1, u / 0.3) * Math.sin(ph); }
     }
-    assert.deepEqual(ST.tempo([x], rate), { bpm: 90, offset: 0 }, `${rate} Hz`);
+    const r = ST.tempo([x], rate);
+    assert.deepEqual({ bpm: r.bpm, offset: r.offset }, { bpm: 90, offset: 0 }, `${rate} Hz`);
   }
 });
 
@@ -85,4 +86,27 @@ test('drums: a beat that is only kicks has no snare or hats (a kick’s click sp
     assert.deepEqual(r.hits.map((h) => h.kick), new Array(4).fill('1000100010001000'), `${rate} Hz`);
     assert.ok(r.hits.every((h) => h.snare === '0'.repeat(16) && h.hat === '0'.repeat(16)));
   }
+});
+
+test('tempo: 8th-note hats at 90 after a pad intro aren’t read at 120 (the hats are 333 ms apart)', () => {
+  const rate = 22050, bpm = 90, bar = 240 / bpm, step = bar / 16, bars = 16, n = Math.ceil((bars + 1) * bar * rate), x = new Float32Array(n);
+  const note = (wave, f0, t, len, gain, f2) => {
+    const a = Math.floor(t * rate), z = Math.min(n, a + Math.floor((len + 0.02) * rate));
+    let ph = 0;
+    for (let i = a; i < z; i++) {
+      const u = (i - a) / rate, f = f2 ? (u < 0.15 ? f0 * (f2 / f0) ** (u / 0.15) : f2) : f0;
+      ph += (2 * Math.PI * f) / rate;
+      x[i] += gain * (0.0005 / gain) ** Math.min(1, u / len) * wave(ph);
+    }
+  };
+  const sine = Math.sin, tri = (p) => (2 / Math.PI) * Math.asin(Math.sin(p)), sq = (p) => Math.sign(Math.sin(p));
+  for (let b = 0; b < bars; b++) {
+    const t = b * bar;
+    for (const fq of [220, 261.6, 329.6]) note(sine, fq, t, bar * 0.95, 0.07);
+    if (b < 4) continue; // 4 bars of pad first
+    for (const s of [0, 7, 10]) note(sine, 110, t + s * step, 0.3, 0.8, 45);
+    for (const s of [4, 12]) note(tri, 200, t + s * step, 0.15, 0.4);
+    for (let e = 0; e < 8; e++) note(sq, 6000, t + e * 2 * step, 0.04, 0.05);
+  }
+  assert.equal(ST.tempo([x], rate).bpm, 90);
 });

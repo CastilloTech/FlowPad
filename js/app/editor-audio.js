@@ -20,7 +20,7 @@ function editorAudio(ed) {
     const pat = songPat();
     const tk = trackReady();
     const trackHTML = f.track
-      ? `<div class="trackbox">${icon('rhyme')}<div class="grow"><b>${esc(tk ? tk.rec.name : 'Loading your beat…')}</b><span class="tsub">${tk ? `${tk.rec.bpm} BPM · ${tk.rec.bars}-bar loop${f.bpm !== tk.rec.bpm ? ` · playing at ${f.bpm}` : ''}` : ''}</span></div><label class="mini"><span>Drums</span><input type="checkbox" class="switch" id="tdrums" ${f.track.drums ? 'checked' : ''} aria-label="Play the drum patterns over the beat"></label><button class="icon-btn muted" data-a="tmenu" aria-label="Beat options">${icon('more')}</button></div>`
+      ? `<div class="trackbox">${icon('rhyme')}<div class="grow"><b>${esc(tk ? tk.rec.name : 'Loading your beat…')}</b><span class="tsub">${tk ? [`${tk.rec.bpm} BPM${tk.rec.verified ? ' ✓' : ''}`, beatKey(tk.rec), beatFeel(tk.rec), `${tk.rec.bars}-bar loop`, f.bpm !== tk.rec.bpm ? `playing at ${f.bpm}` : ''].filter(Boolean).map(esc).join(' · ') : ''}</span>${tk && tempoCheck(tk.rec) ? '<button class="tg warn" data-a="tcheck">Check tempo</button>' : ''}</div><label class="mini"><span>Drums</span><input type="checkbox" class="switch" id="tdrums" ${f.track.drums ? 'checked' : ''} aria-label="Play the drum patterns over the beat"></label><button class="icon-btn muted" data-a="tmenu" aria-label="Beat options">${icon('more')}</button></div>`
       : `<button class="btn block" data-a="timport">${icon('upload', 'sm')}Import your beat (MP3, WAV…)</button>`;
     const named = tk && partsOf(tk).some((x) => x.name);
     const structHTML = !tk ? '' : timelineHTML(tk) + (named
@@ -93,7 +93,12 @@ function editorAudio(ed) {
     const kept = parts.filter((x) => x.to > x.from);
     tk.rec.sections = kept.length === 1 && !kept[0].name ? null : kept.map((x) => ({ name: x.name, bars: x.to - x.from }));
     db.put('beats', tk.rec);
+    // the cuts you kept, against the ones suggested: how good the suggestions are, and how far off
+    const cutsKept = kept.slice(1).map((x) => x.from);
+    if (tk.rec.cuts && cutsKept.length) logBeat('cuts', tk.rec.id, FP.beatscan.cutScore(tk.rec.cuts, cutsKept));
   }
+  /** Suggested cuts not already marked. */
+  const openCuts = (tk) => { const at = new Set(partsOf(tk).map((x) => x.from)); return shownCutsNow(tk.rec).filter((b) => !at.has(b)); };
   /** Cut the section that `bar` falls inside, at that bar (the new half not named yet). */
   const splitAt = (parts, bar) => {
     const i = parts.findIndex((x) => bar > x.from && bar < x.to);
@@ -111,16 +116,17 @@ function editorAudio(ed) {
     // where each drum plays: one cell a bar, stronger the more it hits
     const lane = (k, full) => hits ? `<div class="tl-lane" data-k="${k}"><span class="tl">${{ kick: 'K', snare: 'S', hat: 'H' }[k]}</span><div>${range(N).map((b) => { const n = [...((hits[b] || {})[k] || '')].filter((c) => c === '1').length; return `<i style="opacity:${n ? Math.min(1, 0.25 + (0.75 * n) / full) : 0}"></i>`; }).join('')}</div></div>` : '';
     return `<div class="tl" id="tl"><div class="tl-scroll" id="tlsc"><div class="tl-in" id="tlin" style="width:${tlZoom * 100}%">
+      ${openCuts(tk).length ? `<div class="tl-cuts" aria-label="Where the beat seems to change">${openCuts(tk).map((b) => `<button class="tl-cut" data-a="tlcut" data-b="${b}" style="left:${(b / N) * 100}%" aria-label="Cut at bar ${b + 1}" title="The beat seems to change at bar ${b + 1} — tap to cut here"></button>`).join('')}</div>` : ''}
       <div class="struct" id="struct" role="group" aria-label="The beat's sections">${parts.map((x, i) => `<button class="sseg${x.name ? '' : ' blank'}" data-a="tlsec" data-i="${i}" data-kind="${secKind(x.name)}" style="flex:${x.to - x.from}" title="${esc(partLabel(x))} · ${plural(x.to - x.from, 'bar')}"><b>${esc(x.name || '—')}</b><span>${x.to - x.from}</span></button>`).join('')}</div>
-      <div class="tl-wave" id="tlw" aria-label="The beat, bar by bar: tap to start there, drag across bars to choose them">${wave ? wave.slice(0, N * 4).map((v) => `<i style="height:${Math.round(10 + v * 90)}%"></i>`).join('') : '<span class="tl-wait">Reading the beat…</span>'}${grid.join('')}<div class="tl-sel" id="tlsel" hidden></div><div class="tl-head" id="tlhead" hidden></div></div>
+      <div class="tl-wave" id="tlw" aria-label="The beat, bar by bar: tap to start there, drag across bars to choose them">${wave ? wave.slice(0, N * 4).map((v) => `<i style="height:${Math.round(10 + v * 90)}%"></i>`).join('') : '<span class="tl-wait">Reading the beat…</span>'}${grid.join('')}${openCuts(tk).map((b) => `<b class="sg" style="left:${(b / N) * 100}%"></b>`).join('')}<div class="tl-sel" id="tlsel" hidden></div><div class="tl-head" id="tlhead" hidden></div></div>
       ${lane('kick', 4)}${lane('snare', 2)}${lane('hat', 8)}
       <div class="tl-ticks" id="tlticks">${ticksHTML(N)}</div>
     </div></div>
       <div class="tl-zoom"><span class="tl-zv" id="tlzv"></span><button class="icon-btn muted" data-a="tlzoom" data-z="0.5" id="tlzout" aria-label="Zoom out">${icon('minus', 'sm')}</button><button class="icon-btn muted" data-a="tlzoom" data-z="2" id="tlzin" aria-label="Zoom in">${icon('plus', 'sm')}</button></div>
     </div>
-    <div class="tl-bar"><span class="tl-cap" id="tlcap"></span><span class="grow"></span><button class="icon-btn muted" data-a="tlclear" id="tlclear" aria-label="Clear the choice" hidden>${icon('x')}</button><button class="chip sm" data-a="tlmark" id="tlmark" title="Cut a section where the beat changes">${icon('plus', 'sm')}Mark</button><button class="chip sm" data-a="tlloop" id="tlloop" aria-pressed="false">${icon('loop', 'sm')}Loop</button><button class="chip sm on" data-a="tlplay" id="tlplay">${icon(T.drums ? 'stop' : 'play', 'sm')}${T.drums ? 'Stop' : 'Play'}</button></div>
+    <div class="tl-bar"><span class="tl-cap" id="tlcap"></span><span class="grow"></span><button class="icon-btn muted" data-a="tlclear" id="tlclear" aria-label="Clear the choice" hidden>${icon('x')}</button>${tk.rec.feat ? `<button class="chip sm" data-a="tltpl" title="Lay a song shape over the beat, snapped to where it changes">${icon('project', 'sm')}Template</button>` : ''}<button class="chip sm" data-a="tlmark" id="tlmark" title="Cut a section where the beat changes">${icon('plus', 'sm')}Mark</button><button class="chip sm" data-a="tlloop" id="tlloop" aria-pressed="false">${icon('loop', 'sm')}Loop</button><button class="chip sm on" data-a="tlplay" id="tlplay">${icon(T.drums ? 'stop' : 'play', 'sm')}${T.drums ? 'Stop' : 'Play'}</button></div>
     <div class="tl-name" id="tlname" hidden><span class="tl-q">Name it</span>${NAMES.map((n) => `<button class="chip sm" data-a="tlname" data-n="${n}">${n}</button>`).join('')}<button class="chip sm ghost" data-a="tlname" data-n="">Other…</button><button class="chip sm ghost" data-a="tlmerge" id="tlmerge">Join to the one before</button></div>
-    ${parts.length === 1 && !parts[0].name ? '<p class="src tl-tip">Play it and tap <b>Mark</b> each time the beat changes — or drag across bars and name them. The outline and the drum lanes show where things drop in and out.</p>' : ''}`;
+    ${parts.length === 1 && !parts[0].name ? `<p class="src tl-tip">${openCuts(tk).length ? 'The marks above the outline are where the beat seems to change — tap one to cut there, or pick a <b>Template</b>. ' : ''}Play it and tap <b>Mark</b> each time the beat changes — or drag across bars and name them. The outline and the drum lanes show where things drop in and out.</p>` : ''}`;
   }
   /** Zoom the timeline to z (1 = the whole beat across), keeping the bar under clientX `at` (or the middle) where it is. */
   function zoomTo(z, at) {
@@ -265,6 +271,74 @@ function editorAudio(ed) {
     saveParts(tk, next);
     toast(`Bars ${sel.from + 1}–${sel.to}: ${name}`, { label: 'Undo', fn: () => { saveParts(tk, before); PBeat(); } });
     PBeat();
+    offerLookAlikes(tk, { name, from: sel.from, to: sel.to });
+  };
+  /**
+   * After naming a part: the other stretches that sound like it — unnamed parts you've cut, or the
+   * stretches between suggested cuts — named the same in one tap.
+   */
+  function offerLookAlikes(tk, p) {
+    if (!tk.rec.feat) return;
+    const parts = partsOf(tk), named = parts.filter((x) => x.name);
+    let segs = parts.filter((x) => !x.name);
+    if (parts.length < 3) {
+      const cs = [0, ...shownCutsNow(tk.rec), tk.rec.bars];
+      segs = cs.slice(0, -1).map((a, i) => ({ from: a, to: cs[i + 1] })).filter((x) => x.to > x.from && !named.some((n) => x.from < n.to && x.to > n.from));
+    }
+    const like = FP.beatscan.lookAlikes({ feat: tk.rec.feat, hits: tk.rec.hits }, p, [p, ...segs]);
+    if (!like.length) return;
+    const sh = sheet({
+      title: `Sounds like ${p.name} again`,
+      html: `<p class="msg">${like.map((x) => `Bars ${x.from + 1}–${x.to}`).join(', ')} — name ${like.length === 1 ? 'it' : 'them'} ${esc(p.name)} too?</p>
+        <div class="sheet-actions"><button class="btn" data-close>No</button><button class="btn primary" data-a="lkyes">Name ${like.length === 1 ? 'it' : 'them'} ${esc(p.name)}</button></div>`,
+      actions: {
+        lkyes: () => {
+          sh.close();
+          const before = partsOf(tk);
+          let cur = before;
+          for (const x of like) {
+            cur = splitAt(splitAt(cur, x.from), x.to);
+            cur = [...cur.filter((y) => y.to <= x.from), { name: p.name, from: x.from, to: x.to }, ...cur.filter((y) => y.from >= x.to)];
+          }
+          saveParts(tk, cur);
+          toast(`${plural(like.length, 'more part')}: ${p.name}`, { label: 'Undo', fn: () => { saveParts(tk, before); PBeat(); } });
+          PBeat();
+        },
+      },
+    });
+  }
+  /** Take a suggested cut. */
+  VA.tlcut = (el) => {
+    const tk = trackReady();
+    if (!tk) return;
+    const parts = partsOf(tk), next = splitAt(parts, +el.dataset.b);
+    if (next === parts) return;
+    saveParts(tk, next);
+    buzz(10);
+    toast(`Cut at bar ${+el.dataset.b + 1}`, { label: 'Undo', fn: () => { saveParts(tk, parts); PBeat(); } });
+    PBeat();
+  };
+  /** A song shape over the beat, each change snapped to where the beat changes. */
+  VA.tltpl = () => {
+    const tk = trackReady();
+    if (!tk) return;
+    const cs = shownCutsNow(tk.rec).map((bar) => ({ bar }));
+    sheet({
+      title: 'Lay a template over the beat',
+      items: FP.beatscan.TEMPLATES.map((t) => {
+        const secs = FP.beatscan.fitTemplate(t.parts, cs, tk.rec.bars);
+        return {
+          label: t.name, icon: 'project', hint: secs.map((x) => `${x.name} ${x.bars}`).join(' · '),
+          onClick: () => {
+            const before = partsOf(tk);
+            let a = 0;
+            saveParts(tk, secs.map((x) => { const y = { name: x.name, from: a, to: a + x.bars }; a += x.bars; return y; }));
+            toast('Template laid over the beat — drag or Mark to adjust', { label: 'Undo', fn: () => { saveParts(tk, before); PBeat(); } });
+            PBeat();
+          },
+        };
+      }),
+    });
   };
   /** Join the chosen section to the one before it (it takes that one's name). */
   VA.tlmerge = () => {
@@ -308,16 +382,13 @@ function editorAudio(ed) {
     if (!parsed.has(key)) { const x = h[i] || {}; const arr = (s) => Array.from(s || '', Number); parsed.set(key, { kick: arr(x.kick), snare: arr(x.snare), hat: arr(x.hat), clap: [], open: [] }); }
     return parsed.get(key);
   }
-  /** Listen for the drums (and the outline the timeline draws) in the worker, once per beat and timing. */
-  async function readDrums(tk) {
-    if (!tk || (tk.rec.hits && tk.rec.wave) || tk.reading) return;
+  /** Read the beat (drums, outline, key, cuts…) in the worker — once, or again when its timing moved. */
+  async function readBeat(tk, redo = false) {
+    if (!tk || tk.reading || (!redo && (tk.rec.av || 0) >= ANALYSIS_V && tk.rec.hits && tk.rec.wave)) return;
     tk.reading = true;
     try {
-      const r = await FP.mix.offThread('drums', { chans: monoOf(tk.buf), rate: tk.buf.sampleRate, bpm: tk.rec.bpm, offset: tk.rec.offset, bars: tk.rec.bars });
-      tk.rec.hits = r.hits;
-      tk.rec.wave = r.wave;
+      await analyseBeat(tk.rec, tk.buf, { redo });
       parsed.clear();
-      await db.put('beats', tk.rec);
       if (!ed.gone) { paintAll(); if (S.panel === 'beat') PBeat(); }
     } catch (e) { console.error(e); } finally { tk.reading = false; }
   }
@@ -326,28 +397,48 @@ function editorAudio(ed) {
    * often as its most usual step (and in 15% of the bars) — a kick that moves from bar to bar, as
    * phonk's does, still shows where it mostly lands.
    */
+  const fixKey = (a, z) => (a === 0 && z === trackReady().rec.bars ? 'all' : `${a}-${z}`);
+  /** As read — or as you fixed it (tap a step in "Drums in this beat"). */
   function typical(tk, a, z) {
-    const out = {}, n = Math.max(1, z - a);
-    for (const k of ['kick', 'snare', 'hat']) {
-      const counts = range(16).map((s) => { let c = 0; for (let b = a; b < z; b++) if ((tk.rec.hits[b] || {})[k]?.[s] === '1') c++; return c; });
-      const most = Math.max(...counts);
-      out[k] = counts.map((c) => (c > 0 && c * 2 >= most && c >= 0.15 * n ? 1 : 0));
-    }
-    return out;
+    const fx = tk.rec.drumFix && tk.rec.drumFix[fixKey(a, z)];
+    return fx ? { kick: [...fx.kick], snare: [...fx.snare], hat: [...fx.hat] } : typicalOf(tk.rec.hits, a, z);
   }
   let drumsPick = -1; // -1: the whole beat; else a section
   function drumsHTML(tk) {
     if (!tk.rec.hits) return '';
     const secs = tk.rec.sections || [], pick = drumsPick >= 0 ? secs[drumsPick] : null;
     const from = pick ? secs.slice(0, drumsPick).reduce((t, s) => t + s.bars, 0) : 0;
-    const p = typical(tk, from, pick ? from + pick.bars : tk.rec.bars);
-    const row = (k, l) => `<div class="xd-row"><span class="tl">${l}</span>${p[k].map((v, s) => `<i class="${v ? 'on' : ''}${s % 4 === 0 ? ' b' : ''}"></i>`).join('')}</div>`;
+    const to = pick ? from + pick.bars : tk.rec.bars, p = typical(tk, from, to), fixed = !!(tk.rec.drumFix && tk.rec.drumFix[fixKey(from, to)]);
+    const row = (k, l) => `<div class="xd-row"><span class="tl">${l}</span>${p[k].map((v, s) => `<button class="xd-s${v ? ' on' : ''}${s % 4 === 0 ? ' b' : ''}" data-a="xdfix" data-k="${k}" data-s="${s}" aria-label="${l} step ${s + 1}" aria-pressed="${!!v}"></button>`).join('')}</div>`;
     return `<div class="xd"><div class="xd-h"><b>Drums in this beat</b>${secs.length ? `<div class="chips scroll" id="xdsec"><button class="chip sm ${drumsPick < 0 ? 'on' : ''}" data-a="xdpick" data-i="-1">Whole beat</button>${secs.map((x, i) => `<button class="chip sm ${drumsPick === i ? 'on' : ''}" data-a="xdpick" data-i="${i}">${esc(x.name || `Part ${i + 1}`)}</button>`).join('')}</div>` : ''}</div>
       <div class="xd-grid">${row('kick', 'Kick')}${row('snare', 'Snare')}${row('hat', 'Hats')}</div>
-      <p class="src">Heard in the beat — and shown under every bar of the sheet. Save it to play it, change it, or use it on other songs.</p>
+      <p class="src">Heard in the beat — and shown under every bar of the sheet. Wrong? Tap a step to fix it${fixed ? ' (<button class="link" data-a="xdreset">back to as heard</button>)' : ''}. Save it to play it, change it, or use it on other songs.</p>
       <button class="btn block" data-a="xdsave">${icon('drum', 'sm')}Save as a drum pattern</button></div>`;
   }
   VA.xdpick = (el) => { drumsPick = +el.dataset.i; PBeat(); };
+  const drumsRange = (tk) => { const secs = tk.rec.sections || [], s = drumsPick >= 0 ? secs[drumsPick] : null, a = s ? secs.slice(0, drumsPick).reduce((t, x) => t + x.bars, 0) : 0; return [a, s ? a + s.bars : tk.rec.bars]; };
+  /** Fix a step of the beat's usual pattern: kept, and scored against what was read. */
+  VA.xdfix = (el) => {
+    const tk = trackReady();
+    if (!tk || !tk.rec.hits) return;
+    const [a, z] = drumsRange(tk), key = fixKey(a, z), p = typical(tk, a, z);
+    p[el.dataset.k][+el.dataset.s] = p[el.dataset.k][+el.dataset.s] ? 0 : 1;
+    tk.rec.drumFix = { ...(tk.rec.drumFix || {}), [key]: p };
+    db.put('beats', tk.rec);
+    beatLite(tk.rec);
+    logBeat('drums', `${tk.rec.id}:${key}`, FP.beatscan.drumScore(typicalOf(tk.rec.hits, a, z), p));
+    if (p[el.dataset.k][+el.dataset.s]) audio.hit(el.dataset.k);
+    PBeat();
+  };
+  VA.xdreset = () => {
+    const tk = trackReady();
+    if (!tk || !tk.rec.drumFix) return;
+    const [a, z] = drumsRange(tk);
+    delete tk.rec.drumFix[fixKey(a, z)];
+    db.put('beats', tk.rec);
+    beatLite(tk.rec);
+    PBeat();
+  };
   VA.xdsave = async () => {
     const tk = trackReady();
     if (!tk || !tk.rec.hits) return;
@@ -373,18 +464,20 @@ function editorAudio(ed) {
       toast(/^video\//.test(fl.type) || /\.(mov|mp4|m4v)$/i.test(fl.name) ? 'No sound found in that video. Save its audio as an MP3 or M4A and import that.' : 'That file is silent: no beat to import.');
       return;
     }
-    // the tempo (most beat files say it in their name) and where bar 1 starts — after a video's
-    // quiet first second, say
-    const named = fl.name.match(/(\d{2,3}(?:\.\d)?)\s*bpm/i);
-    let timing = null;
-    try { timing = await FP.mix.offThread('timing', { chans: monoOf(buf), rate: buf.sampleRate, bpm: named ? +named[1] : null }); } catch (e) { console.error(e); }
-    const bpm = clamp((timing && timing.bpm) || (named && +named[1]) || f.bpm, 50, 220);
-    const b = { id: FP.uid(), name: fl.name.replace(/\.[^.]+$/, '') || 'My beat', blob: fl, mime: fl.type, bpm, offset: (timing && timing.offset) || 0, bars: 4, duration: buf.duration, created: Date.now() };
+    // its name (title, tempo, key, producer), the tempo heard and where bar 1 starts — after a
+    // video's quiet first second, say
+    const pn = FP.beatscan.parseName(fl.name);
+    const b = { id: FP.uid(), name: pn.title || fl.name.replace(/\.[^.]+$/, '') || 'My beat', file: fl.name, producer: pn.producer, fileBpm: pn.bpm, fileKey: pn.key, blob: fl, mime: fl.type, bpm: pn.bpm || f.bpm, offset: 0, bars: 4, duration: buf.duration, created: Date.now(), tags: [] };
+    try { await beatTiming(b, buf, true); } catch (e) { console.error(e); }
+    const was = { bpm: b.bpm, offset: b.offset };
     if (!(await beatSettings(b, true, buf))) return;
+    if (b.bpm !== was.bpm || b.offset !== was.offset) logTiming(b); // you corrected the guess
     await db.put('beats', b);
+    if (beatsCache) beatsCache.push(b);
+    S.beatN = (S.beatN || 0) + 1;
     tracks.set(b.id, { rec: b, buf });
     sel = null; looping = false;
-    readDrums(tracks.get(b.id)); // in the background: the timeline and the drums fill in
+    readBeat(tracks.get(b.id)); // in the background: the timeline, drums, key and cuts fill in
     if (f.track && f.track.id !== b.id) await dropBeat(f.track.id);
     f.track = { id: b.id, drums: false };
     setBpm(b.bpm);
@@ -398,12 +491,6 @@ function editorAudio(ed) {
   // ----- the imported beat's structure: Intro · Verse · Hook · Outro -----
   const secKind = (name) => (/^(intro|outro)/i.test(name) ? 'edge' : /^(hook|chorus)/i.test(name) ? 'hook' : /^bridge/i.test(name) ? 'bridge' : 'verse');
   const secSummary = (secs) => secs.map((s) => `${s.name} ${s.bars}`).join(' · ');
-  /** The beat as one channel, a copy (it's handed to the worker). */
-  function monoOf(buf) {
-    const a = buf.getChannelData(0), m = new Float32Array(a.length);
-    if (buf.numberOfChannels > 1) { const c = buf.getChannelData(1); for (let i = 0; i < m.length; i++) m[i] = (a[i] + c[i]) / 2; } else m.set(a);
-    return [m];
-  }
   /** Put a label at each of the beat's sections; bar k of the sheet then plays over bar k of the beat. */
   function layOut(secs) {
     snapshot(f, 'Before laying out to the beat');
@@ -477,99 +564,32 @@ function editorAudio(ed) {
     });
     draw();
   };
-  /** Delete a beat file if no other song uses it. */
-  async function dropBeat(id) {
-    if (!S.files.some((x) => x !== f && x.track && x.track.id === id)) { await db.del('beats', id); tracks.delete(id); }
-  }
+  /** A beat taken off this song: it stays in the library (Beats), only let go of here. */
+  async function dropBeat(id) { tracks.delete(id); }
 
-  /**
-   * Tempo, where bar 1 starts, and loop length — resolves true when saved. With the decoded
-   * beat, "Line it up" plays it from bar 1 with a click on every beat to nudge the start by ear.
-   */
-  function beatSettings(b, isNew, buf) {
-    return new Promise((resolve) => {
-      let taps = [], barsTouched = !isNew;
-      const autoBars = () => Math.max(1, Math.round(((b.duration - b.offset) * b.bpm) / 240));
-      if (isNew) b.bars = autoBars();
-      const sh = sheet({
-        title: isNew ? 'Your beat' : b.name,
-        html: `<form class="beatform">
-          <div class="set-row"><div><div class="lbl">Tempo</div><div class="sub">${isNew ? 'Guessed — check it, or tap along' : 'The beat’s own BPM'} · a bar is <span id="bbar"></span></div></div><span class="mrow"><input class="field num" name="bpm" type="number" inputmode="decimal" min="50" max="220" step="0.1" value="${b.bpm}" aria-label="Tempo in BPM"><button type="button" class="btn" data-a="btap">Tap</button></span></div>
-          <div class="set-row tfix"><div class="sub">Sounds twice too fast or slow? Verses usually run 16 bars.</div><span class="mrow"><button type="button" class="btn" data-a="bhalf" aria-label="Half the tempo">÷2</button><button type="button" class="btn" data-a="bdouble" aria-label="Double the tempo">×2</button></span></div>
-          <label class="set-row"><div><div class="lbl">Bar 1 starts at</div><div class="sub">Seconds into the file — skip an intro or silence</div></div><input class="field num" name="offset" type="number" inputmode="decimal" min="0" step="0.01" value="${b.offset}"></label>
-          ${buf ? `<div class="set-row lineup"><div><div class="lbl">Line it up</div><div class="sub">Plays bar 1 on with a click on each beat — nudge until the click sits on the kick</div></div>
-            <span class="nudge"><button type="button" class="btn" data-a="bprev" aria-label="Play from bar 1 with clicks">${icon('play', 'sm')}</button><button type="button" class="btn" data-a="bn" data-d="-0.05">−50</button><button type="button" class="btn" data-a="bn" data-d="-0.01">−10</button><button type="button" class="btn" data-a="bn" data-d="0.01">+10</button><button type="button" class="btn" data-a="bn" data-d="0.05">+50</button></span></div>` : ''}
-          <label class="set-row"><div><div class="lbl">Loop length</div><div class="sub">Bars before it starts over (whole file = ${autoBars()})</div></div><input class="field num" name="bars" type="number" inputmode="numeric" min="1" max="256" step="1" value="${b.bars}"></label>
-          <div class="sheet-actions"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">${isNew ? 'Use this beat' : 'Save'}</button></div></form>`,
-        actions: {
-          // play from bar 1 with clicks on top; nudging while it plays restarts it from the new spot
-          bprev: () => { sync0(); if (stopPrev) { stopPrev(); stopPrev = null; return; } preview(); },
-          bn: (el) => {
-            const v = Math.max(0, Math.min(b.duration - 0.5, Math.round(((+form.elements.offset.value || 0) + +el.dataset.d) * 1000) / 1000));
-            form.elements.offset.value = v;
-            sync0();
-            if (stopPrev) preview();
-          },
-          bhalf: () => { form.elements.bpm.value = Math.round((b.bpm / 2) * 10) / 10; sync0(); },
-          bdouble: () => { form.elements.bpm.value = Math.round(b.bpm * 2 * 10) / 10; sync0(); },
-          btap: () => {
-            const now = performance.now();
-            if (taps.length && now - taps[taps.length - 1] > 2000) taps = [];
-            taps.push(now);
-            taps = taps.slice(-8);
-            if (taps.length >= 3) { form.elements.bpm.value = Math.round(60000 / ((taps[taps.length - 1] - taps[0]) / (taps.length - 1))); sync0(); }
-          },
-        },
-      });
-      const form = sh.el.querySelector('form');
-      let done = false, stopPrev = null, prevT = 0;
-      const preview = () => {
-        if (stopPrev) stopPrev();
-        clearTimeout(prevT);
-        stopPrev = audio.previewBeat({ buffer: buf, offset: b.offset, bpm: b.bpm, bars: 2 });
-        prevT = setTimeout(() => { stopPrev = null; }, ((2 * 240) / b.bpm) * 1000 + 200);
-      };
-      const sync0 = () => {
-        b.bpm = clamp(+form.elements.bpm.value || b.bpm, 50, 220);
-        $('#bbar', sh.el).textContent = `${(240 / b.bpm).toFixed(2)} s`;
-        b.offset = Math.max(0, Math.min(b.duration - 0.5, +form.elements.offset.value || 0));
-        if (!barsTouched) form.elements.bars.value = autoBars();
-      };
-      form.elements.bpm.addEventListener('input', sync0);
-      sync0();
-      form.elements.offset.addEventListener('input', sync0);
-      form.elements.bars.addEventListener('input', () => { barsTouched = true; });
-      form.addEventListener('submit', (e) => {
-        e.preventDefault();
-        sync0();
-        b.bars = clamp(Math.round(+form.elements.bars.value || autoBars()), 1, 256);
-        done = true;
-        sh.close();
-        resolve(true);
-      });
-      sh.onclose = () => { if (stopPrev) stopPrev(); clearTimeout(prevT); if (!done) resolve(false); };
-    });
-  }
+  /** Check the tempo by ear (or set tempo, bar 1 and loop): read again from there when they moved. */
+  VA.tcheck = async (el, verify = true) => {
+    const tk = trackReady();
+    if (!tk) return;
+    const before = { bpm: tk.rec.bpm, offset: tk.rec.offset, bars: tk.rec.bars };
+    if (!(await checkBeat(tk.rec, tk.buf, { verify }))) return;
+    if (tk.rec.bpm !== before.bpm || tk.rec.offset !== before.offset || tk.rec.bars !== before.bars) { sel = null; looping = false; parsed.clear(); }
+    setBpm(tk.rec.bpm);
+    if (T.drums) syncTransport(true);
+    paintAll();
+    PBeat();
+  };
   VA.tmenu = () => {
     const tk = trackReady();
     if (!tk) return;
     sheet({
       title: tk.rec.name,
       items: [
-        { label: 'Tempo, start and loop', icon: 'metro', onClick: async () => {
-          const b = { ...tk.rec };
-          if (!(await beatSettings(b, false, tk.buf))) return;
-          const moved = b.bpm !== tk.rec.bpm || b.offset !== tk.rec.offset || b.bars !== tk.rec.bars;
-          Object.assign(tk.rec, b);
-          if (moved) { delete tk.rec.hits; delete tk.rec.wave; sel = null; looping = false; readDrums(tk); } // and its drums
-          await db.put('beats', tk.rec);
-          setBpm(b.bpm);
-          if (T.drums) syncTransport(true);
-          PBeat();
-        } },
+        { label: tk.rec.verified ? 'Tempo checked ✓' : 'Check the tempo', icon: 'metro', hint: '4 bars with a click: does it sit on the kick?', onClick: () => VA.tcheck() },
+        { label: 'Tempo, start and loop', icon: 'edit', onClick: () => VA.tcheck(null, false) },
         { label: 'Sections as a list', icon: 'project', hint: 'Intro, verses, hooks…', onClick: () => VA.sedit() },
         { label: 'Replace with another file', icon: 'upload', onClick: () => $('#tfile').click() },
-        { label: 'Remove beat', icon: 'trash', danger: true, hint: 'Back to the drum patterns', onClick: async () => { const id = f.track.id; delete f.track; saveSoon('files', f); await dropBeat(id); if (T.drums) syncTransport(true); paintAll(); PBeat(); } },
+        { label: 'Remove beat', icon: 'trash', danger: true, hint: 'Back to the drum patterns — it stays in Beats', onClick: async () => { const id = f.track.id; delete f.track; saveSoon('files', f); await dropBeat(id); if (T.drums) syncTransport(true); paintAll(); PBeat(); } },
       ],
     });
   };
@@ -1480,10 +1500,10 @@ function editorAudio(ed) {
   const trackReady = () => (f.track && tracks.get(f.track.id)) || null;
   async function loadTrack() {
     if (!f.track || tracks.has(f.track.id)) return;
-    const rec0 = await db.get('beats', f.track.id);
+    const rec0 = (beatsCache && beatsCache.find((x) => x.id === f.track.id)) || await db.get('beats', f.track.id);
     if (!rec0) { delete f.track; saveSoon('files', f); return; }
     try { tracks.set(rec0.id, { rec: rec0, buf: await audio.decode(rec0.blob) }); } catch (e) { toast('Couldn’t load this song’s beat'); }
-    readDrums(tracks.get(rec0.id)); // beats from before drums were read
+    readBeat(tracks.get(rec0.id)); // beats read by an older analysis, or never
     if (!ed.gone) { paintAll(); if (S.panel === 'beat') PBeat(); }
   }
   function updateTransportUI() {

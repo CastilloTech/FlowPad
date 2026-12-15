@@ -156,11 +156,14 @@ function demoHook() {
   return bankPairs(4, { hook: true }).filter((b) => (b.tags || []).includes('Hook'));
 }
 
-async function demoSetup() {
-  const beats = (await db.all('beats')).sort((a, b) => (b.created || 0) - (a.created || 0));
+async function demoSetup({ track = null } = {}) {
+  // your beats, the ones that suit the bars in your bank first (their usual length at that tempo)
+  const fit = (b) => beatFit(b) ?? 0;
+  const beats = (await db.all('beats')).sort((a, b) => fit(b) - fit(a) || (b.created || 0) - (a.created || 0));
+  const best = beats.length > 1 && beatFit(beats[0]) > 0.6 ? beats[0].id : null;
   const pats = patternsSorted().filter((p) => p.id !== 'p-blank');
   const last = S.settings.demoSetup || S.settings.fwSetup || {};
-  let pick = (last.track && beats.some((b) => b.id === last.track)) ? { track: last.track } : { pat: pattern(last.pat) ? last.pat : (pats[0] || {}).id };
+  let pick = track && beats.some((b) => b.id === track) ? { track } : (last.track && beats.some((b) => b.id === last.track)) ? { track: last.track } : { pat: pattern(last.pat) ? last.pat : (pats[0] || {}).id };
   let bpm = last.bpm || S.settings.bpm || 90;
   let shape = demoShape(last.shape).id;
   const hook = demoHook();
@@ -170,7 +173,7 @@ async function demoSetup() {
     cls: 'fwset demo',
     html: `<p class="msg">Pick the beat and the shape. The sections are laid out for you — fill them from your bar bank, or write them.</p>
       <div class="sec-h">Beat</div>
-      <div class="chips" id="dmb">${beats.map((b) => `<button class="chip sm" data-track="${b.id}">${icon('rhyme', 'sm')}${esc(b.name)}</button>`).join('')}${pats.map((p) => `<button class="chip sm" data-pat="${p.id}">${icon('drum', 'sm')}${esc(p.name)}</button>`).join('')}</div>
+      <div class="chips" id="dmb">${beats.map((b) => `<button class="chip sm" data-track="${b.id}" title="${esc(beatSub(b))}">${icon('rhyme', 'sm')}${esc(b.name)} <small>${b.bpm}${b.id === best ? ' · fits your bars' : ''}</small></button>`).join('')}${pats.map((p) => `<button class="chip sm" data-pat="${p.id}">${icon('drum', 'sm')}${esc(p.name)}</button>`).join('')}</div>
       <div class="set-row" id="dmt"><div><div class="lbl">Tempo</div><div class="sub" id="dmts"></div></div><div class="bpm"><button class="icon-btn" data-a="dmdn" aria-label="Slower">${icon('minus')}</button><span class="bpm-v"><b id="dmbpm"></b><span>BPM</span></span><button class="icon-btn" data-a="dmup" aria-label="Faster">${icon('plus')}</button></div></div>
       <div class="sec-h">Shape</div>
       <div class="chips" id="dms">${DEMO_SHAPES.map((s) => `<button class="chip sm" data-shape="${s.id}">${esc(s.name)}</button>`).join('')}</div>

@@ -211,6 +211,7 @@ function openSettings() {
       <button class="menu-i" id="retips">${icon('sparkle')}<span>Show tips again</span><small>Each shows once, when it’s useful</small></button>
       <div class="set-sec">Sound &amp; timing</div>
       <button class="menu-i" id="cal">${icon('metro')}<span>Headphone delay</span><small id="calv">${S.settings.latencyMs != null ? `${S.settings.latencyMs} ms · measured` : 'Automatic · measure it'}</small></button>
+      <button class="menu-i" id="bana">${icon('drum')}<span>Beat analysis</span><small>How often it’s right · high-accuracy drums</small></button>
       <label class="set-row"><div><div class="lbl">Soft sounds</div><div class="sub">Quiet notes as words land, bars finish, and you save or undo</div></div><input type="checkbox" class="switch" id="snd" ${S.settings.sounds ? 'checked' : ''}></label>
       ${navigator.vibrate ? `<label class="set-row"><div><div class="lbl">Vibration</div><div class="sub">Tiny taps as words land (firmer on the beat) and steps move</div></div><input type="checkbox" class="switch" id="hap" ${S.settings.haptics !== false ? 'checked' : ''}></label>` : ''}
       <div class="set-sec">Your data</div>
@@ -224,6 +225,7 @@ function openSettings() {
   });
   const el = sh.el;
   $('#reps', el).addEventListener('click', () => repsSheet(() => { $('#repsv', el).textContent = S.settings.repsHidden ? 'Hidden from home' : `${repTarget()} bars a day`; }));
+  $('#bana', el).addEventListener('click', () => beatReport());
   $('#cal', el).addEventListener('click', () => calibrate(() => { $('#calv', el).textContent = S.settings.latencyMs != null ? `${S.settings.latencyMs} ms · measured` : 'Automatic · measure it'; }));
   $('#thm', el).addEventListener('click', (e) => {
     const b = e.target.closest('[data-t]');

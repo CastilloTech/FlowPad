@@ -41,7 +41,9 @@
    * beat the fastest steady pulse (the hats) splits in 2 or 4. That last test is what tells trap at
    * 140 from 70 (which would need 32nd-note hats) and from 93 (hats a third of a beat apart).
    * Bar 1: the first beat where the music starts — songs start on a downbeat — on the beat grid.
-   * Pass `bpm` when it's known (from the file name) to find just bar 1. Returns { bpm, offset }.
+   * Pass `bpm` when it's known (from the file name) to find just bar 1. Returns { bpm, offset, conf,
+   * alts }: conf (0–1) is how far ahead of the next-best tempo it came out (1 when given), alts the
+   * runners-up worth a listen (not its half or double — those are one tap anyway).
    */
   function tempo(chans, rate, { bpm: known = null } = {}) {
     const x = monoOf(chans), o = onsets(x, rate), fps = rate / o.hop;
@@ -62,15 +64,17 @@
       return ((1 - w) * s0 + w * s1) / en.get(e);
     };
     // the fastest steady pulse — the hats, from the top end (rapped 16ths would fool the whole
-    // sound): the first strong peak in its autocorrelation, 70–300 ms
+    // sound): the first strong peak in its autocorrelation, 70–450 ms (8th-note hats at 90 BPM are
+    // 333 ms apart: a shorter search missed them and caught a stray peak instead)
     const acs = [];
-    for (let l = 5; l <= 30; l++) acs.push([l, ac(hi, l)]);
+    for (let l = 5; l <= 45; l++) acs.push([l, ac(hi, l)]);
     const top = Math.max(...acs.map(([, v]) => v));
     const peaks = acs.filter(([l, v], i) => i > 0 && i < acs.length - 1 && v >= acs[i - 1][1] && v >= acs[i + 1][1] && v > 0.6 * top && l >= 7);
     const pulse = top > 0.25 && peaks.length ? peaks[0][0] : null; // no steady top end (no hats): no say
-    let bpm = known;
+    let bpm = known, conf = 1, alts = [];
     if (!bpm) {
       let best = -1;
+      const scored = [];
       for (let t = 55; t <= 210; t += 0.5) {
         const beat = (60 * fps) / t;
         // the bar counts most: hats (and rapped 16ths) hit every beat of a tempo twice too fast as well
@@ -85,8 +89,16 @@
           const r = beat / pulse, k = Math.round(r);
           prior *= Math.abs(r - k) > 0.2 * k ? 0.5 : k === 2 || k === 4 ? 1 : k === 3 ? 0.6 : 0.45; // hats on every beat: likely twice too fast
         }
+        scored.push([t, sc * prior]);
         if (sc * prior > best) { best = sc * prior; bpm = t; }
       }
+      // the runners-up: other peaks, not within 4% of the winner or of its half / double
+      const near = (a, b) => Math.abs(a - b) / b < 0.04;
+      const peaks = scored.filter(([, v], i) => i > 0 && i < scored.length - 1 && v >= scored[i - 1][1] && v >= scored[i + 1][1])
+        .filter(([t]) => !near(t, bpm)).sort((p, q) => q[1] - p[1]);
+      const rival = peaks.find(([t]) => !near(t, bpm / 2) && !near(t, bpm * 2));
+      conf = rival ? Math.max(0, Math.min(1, Math.round((1 - rival[1] / best) * 100) / 100)) : 1;
+      alts = peaks.filter(([t, v]) => !near(t, bpm / 2) && !near(t, bpm * 2) && v > 0.6 * best).slice(0, 2).map(([t]) => Math.round(t));
       // fine-tune over the whole song: a bar 8 and 16 bars on lines up only at the exact tempo (a
       // tempo 1 BPM out drifts a third of a bar over a song); a whole number when it's that close
       const allLow = o.low.subarray(a), allAll = o.all.subarray(a);
@@ -113,7 +125,7 @@
     let g0 = a + ph;
     while (g0 - beat >= a - beat / 2) g0 -= beat;
     const f0 = Math.abs(g0 - a) <= 0.15 * beat ? g0 : a;
-    return { bpm, offset: Math.max(0, Math.round((f0 / fps) * 100) / 100) };
+    return { bpm, offset: Math.max(0, Math.round((f0 / fps) * 100) / 100), conf, alts };
   }
 
   /**

@@ -454,11 +454,12 @@ function route(keepScroll) {
   else if (k === 'f') Folder(id);
   else if (k === 'b') BarBank();
   else if (k === 'w') Workshop();
+  else if (k === 'beats') Beats();
   else if (k === 'e') Editor(id);
   else Home();
   window.scrollTo(0, keepScroll ? y : 0);
   // slide in from the side you're heading: deeper (home → project → song) from the right
-  const depth = { p: 1, b: 1, w: 1, f: 2, e: 3 }[k] || 0;
+  const depth = { p: 1, b: 1, w: 1, beats: 1, f: 2, e: 3 }[k] || 0;
   if (!keepScroll && !calm() && depth !== lastDepth) {
     view.classList.remove('in-fwd', 'in-back');
     void view.offsetWidth;

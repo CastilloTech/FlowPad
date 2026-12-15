@@ -262,7 +262,7 @@ export default [
       assert.equal(r.guessed, '90');
       assert.deepEqual(r.form, { bpm: '90', bars: '4' });
       assert.equal(r.nudged, '0.02');
-      assert.equal(r.trackbox, '90 BPM · 4-bar loop');
+      assert.match(r.trackbox, /^90 BPM · (.+ · )?4-bar loop$/, r.trackbox);
       assert.deepEqual(r.beatKicks, [0, 4, 8, 12], 'a kick on every beat, heard in the beat');
       assert.equal(r.beatOther, 0, 'and nothing else: the beat is only kicks');
       assert.equal(r.playing, true);
@@ -316,10 +316,17 @@ export default [
       const ev = (type, b) => { const p = at(b); w().dispatchEvent(new PointerEvent(type, { bubbles: true, clientX: p.x, clientY: p.y, pointerId: 1 })); };
       const tap = async (b) => { ev('pointerdown', b); ev('pointerup', b); await sleep(150); };
       const marked = () => [...document.querySelectorAll('#struct .sseg')].map((x) => `${x.querySelector('b').textContent} ${x.querySelector('span').textContent}`).join(' | ');
-      const name = async (n) => { [...document.querySelectorAll('[data-a="tlname"]')].find((b) => b.dataset.n === n).click(); await sleep(250); };
+      // naming a part offers to name the parts that sound like it the same: noted, and said no to here
+      const offers = [];
+      const name = async (n) => {
+        [...document.querySelectorAll('[data-a="tlname"]')].find((b) => b.dataset.n === n).click(); await sleep(250);
+        const yes = document.querySelector('.sheet [data-a="lkyes"]');
+        if (yes) { offers.push(`${n}: ${yes.closest('.sheet').querySelector('.msg').textContent}`); yes.closest('.sheet').querySelector('[data-close]').click(); await sleep(300); }
+      };
       // drag across bars 1–4, name them
       ev('pointerdown', 0); ev('pointermove', 1.5); ev('pointermove', 3); ev('pointerup', 3); await sleep(150);
       await name('Intro');
+      out.introOffer = offers[0];
       out.afterIntro = marked();
       // tap bar 13 and Mark: a cut there
       await tap(12);
@@ -358,6 +365,7 @@ export default [
       assert.match(r.toast, /mark its sections/);
       assert.ok(r.noOffer && r.tip);
       assert.equal(r.lanes, 3, 'kick, snare and hat lanes');
+      assert.equal(r.introOffer, 'Intro: Bars 37–40 — name it Intro too?', 'the pad at the end sounds like the intro');
       assert.equal(r.afterIntro, 'Intro 4 | — 36');
       assert.equal(r.afterMark, 'Intro 4 | — 8 | — 28');
       assert.equal(r.afterLiveMark, 'Intro 4 | — 8 | — 8 | — 20');
@@ -417,7 +425,7 @@ export default [
       // the drums heard in the middle part, kept as a pattern
       const before = S.patterns.length;
       [...document.querySelectorAll('#xdsec .chip')][2]?.click(); await sleep(200);
-      out.snareRow = [...document.querySelectorAll('.xd-row')][1].querySelectorAll('i.on').length;
+      out.snareRow = [...document.querySelectorAll('.xd-row')][1].querySelectorAll('.xd-s.on').length;
       document.querySelector('[data-a="xdsave"]').click(); await sleep(300);
       document.querySelector('.sheet form').requestSubmit(); await sleep(400);
       out.saved = S.patterns.length - before;
@@ -2055,6 +2063,175 @@ export default [
       assert.equal(r.streak1, 3, 'a day an old shield covered still counts');
       assert.deepEqual(r.merge, { xp: { rhyme: 70, flow: 90, range: 0 }, best: { chain: 60, pocket: 30 }, sessions: 3 });
       assert.ok(r.inBackup);
+    },
+  },
+
+  {
+    name: 'beat library: add a batch, read (tempo, key, feel, cuts), filter, check the tempo by ear, write on one — cuts, template, a drum fixed — the report, delete',
+    async run() {
+      const { sleep, until, menu } = E2E;
+      const out = {};
+      // two beats: a 90 BPM loop that starts with 4 bars of pad, and a 140 BPM half-time one named like a store beat
+      const render = async (bpm, bars, padBars, half) => {
+        const rate = 22050, bar = 240 / bpm, step = bar / 16;
+        const off = new OfflineAudioContext(1, Math.ceil((bars + 1) * bar * rate), rate);
+        const note = (type, freq, t, len, gain, f2) => {
+          const o = off.createOscillator(), g = off.createGain();
+          o.type = type; o.frequency.setValueAtTime(freq, t); if (f2) o.frequency.exponentialRampToValueAtTime(f2, t + 0.15);
+          g.gain.setValueAtTime(gain, t); g.gain.exponentialRampToValueAtTime(0.0005, t + len);
+          o.connect(g).connect(off.destination); o.start(t); o.stop(t + len + 0.02);
+        };
+        for (let b = 0; b < bars; b++) {
+          const t = b * bar;
+          for (const fq of [220, 261.6, 329.6]) note('sine', fq, t, bar * 0.95, 0.07);
+          if (b < padBars) continue;
+          for (const s of half ? [0, 3, 10] : [0, 7, 10]) note('sine', 110, t + s * step, 0.3, 0.8, 45);
+          for (const s of half ? [8] : [4, 12]) note('triangle', 200, t + s * step, 0.15, 0.4);
+          for (let e = 0; e < 8; e++) note('square', 6000, t + e * 2 * step, 0.04, 0.05);
+        }
+        return E2E.wav((await off.startRendering()).getChannelData(0), rate);
+      };
+      const a = new File([await render(90, 16, 4, false)], 'Late Loop.wav', { type: 'audio/wav' });
+      const b = new File([await render(140, 8, 0, true)], 'Dark Trap 140bpm Cmin (prod. Tester).wav', { type: 'audio/wav' });
+      out.homeRow = [...document.querySelectorAll('.row')].find((r) => /^Beats/.test(r.querySelector('.row-t')?.textContent || ''))?.querySelector('.row-s').textContent;
+      location.hash = '#/beats'; await sleep(500);
+      out.empty = document.querySelector('#btl .empty h3')?.textContent;
+      // both at once, as from a folder
+      const dt = new DataTransfer(); dt.items.add(a); dt.items.add(b);
+      const inp = document.querySelector('#btfile'); inp.files = dt.files; inp.dispatchEvent(new Event('change', { bubbles: true }));
+      await until(() => !document.querySelector('#btq').hidden, 5000);
+      out.progress = document.querySelector('#btqt').textContent;
+      await until(() => document.querySelectorAll('#btl .bt').length === 2 && document.querySelector('#btq').hidden, 30000);
+      const row = (re) => [...document.querySelectorAll('#btl .bt')].find((r) => re.test(r.querySelector('.bt-t').textContent));
+      out.subs = [...document.querySelectorAll('#btl .bt')].map((r) => `${r.querySelector('.bt-t').textContent} — ${r.querySelector('.bt-s').textContent}`).sort();
+      out.unusedTag = !!row(/Late Loop/).querySelector('.tg:not(.on)');
+      // the same file again: not added twice
+      const dt2 = new DataTransfer(); dt2.items.add(a); inp.files = dt2.files; inp.dispatchEvent(new Event('change', { bubbles: true }));
+      await sleep(400); await until(() => document.querySelector('#btq').hidden, 15000);
+      out.noDupe = document.querySelectorAll('#btl .bt').length;
+      // filters: tempo range, search
+      document.querySelector('[data-bb="fast"]').click(); await sleep(100);
+      out.fast = [...document.querySelectorAll('#btl .bt-t')].map((x) => x.textContent);
+      document.querySelector('[data-bb="fast"]').click(); await sleep(100);
+      const q = document.querySelector('#btsq'); q.value = 'tester'; q.dispatchEvent(new Event('input', { bubbles: true })); await sleep(100);
+      out.search = [...document.querySelectorAll('#btl .bt-t')].map((x) => x.textContent);
+      q.value = ''; q.dispatchEvent(new Event('input', { bubbles: true })); await sleep(100);
+      // a listen: the loudest 8 bars, no click
+      row(/Late Loop/).querySelector('[data-a="btplay"]').click(); await sleep(400);
+      out.playing = row(/Late Loop/).classList.contains('playing');
+      row(/Late Loop/).querySelector('[data-a="btplay"]').click(); await sleep(200);
+      out.stopped = !row(/Late Loop/).classList.contains('playing');
+      // check the tempo by ear: Locked in
+      row(/Late Loop/).querySelector('.bt-main').click(); await sleep(300);
+      menu(/^Check the tempo/).click(); await until(() => document.querySelector('.beatform'));
+      out.verifyBtn = document.querySelector('.beatform .btn.primary').textContent.trim();
+      document.querySelector('.beatform').requestSubmit(); await sleep(600);
+      out.checked = row(/Late Loop/).querySelector('.bt-s').textContent;
+      // its feel, set by hand
+      row(/Dark Trap/).querySelector('.bt-main').click(); await sleep(300);
+      menu(/^Feel/).click(); await sleep(300);
+      menu(/^Drill$/).click(); await sleep(300);
+      out.feelSet = row(/Dark Trap/).querySelector('.bt-s').textContent;
+      // write on the 90 BPM one: a song with it as its beat
+      row(/Late Loop/).querySelector('.bt-main').click(); await sleep(300);
+      menu(/^New song on this beat/).click(); await until(() => document.body.classList.contains('ed') && document.querySelector('.blk'));
+      out.song = { bpm: S.cur.bpm, track: !!S.cur.track };
+      E2E.dock(/Beat/).click(); await until(() => document.querySelector('#tlw i'), 15000);
+      out.cuts = [...document.querySelectorAll('.tl-cut')].map((c) => +c.dataset.b);
+      document.querySelector('.tl-cut[data-b="4"]')?.click(); await sleep(300);
+      out.afterCut = [...document.querySelectorAll('#struct .sseg span')].map((x) => x.textContent);
+      document.querySelector('[data-a="tltpl"]').click(); await sleep(300);
+      out.templates = document.querySelectorAll('.sheet .menu-i').length;
+      menu(/^Intro · Verse · Hook · Bridge · Hook/).click(); await sleep(400);
+      out.template = [...document.querySelectorAll('#struct .sseg b')].map((x) => x.textContent);
+      // a drum fixed: tap a step of the beat's usual pattern
+      const kick = () => [...document.querySelectorAll('.xd-row')][0].querySelectorAll('.xd-s');
+      out.kickBefore = [...kick()].map((x) => (x.classList.contains('on') ? 1 : 0)).join('');
+      kick()[2].click(); await sleep(300);
+      out.kickAfter = [...kick()].map((x) => (x.classList.contains('on') ? 1 : 0)).join('');
+      out.reset = !!document.querySelector('[data-a="xdreset"]');
+      // the report
+      location.hash = '#/'; await sleep(500);
+      document.querySelector('[data-a="settings"]').click(); await sleep(300);
+      document.querySelector('#bana').click(); await until(() => document.querySelector('.sheet .tiles'));
+      out.report = [...document.querySelectorAll('.sheet .tiles b')].map((x) => x.textContent);
+      closeAllSheets(); await sleep(300);
+      out.homeRow2 = [...document.querySelectorAll('.row')].find((r) => /^Beats/.test(r.querySelector('.row-t')?.textContent || ''))?.querySelector('.row-s').textContent;
+      // delete the beat: its song goes back to the drum patterns
+      const song = S.files.find((f) => f.track);
+      location.hash = '#/beats'; await until(() => document.querySelectorAll('#btl .bt').length === 2);
+      out.used = row(/Late Loop/).querySelector('.tg.on')?.textContent;
+      row(/Late Loop/).querySelector('.bt-main').click(); await sleep(300);
+      menu(/^Delete beat/).click(); await sleep(300);
+      document.querySelector('.sheet [data-a="yes"]').click(); await sleep(600);
+      out.after = { rows: document.querySelectorAll('#btl .bt').length, track: !!song.track, inDb: !!(await FP.db.get('beats', song.track?.id || 'x')) };
+      return out;
+    },
+    check(r, assert) {
+      assert.match(r.homeRow, /Your beat library/);
+      assert.equal(r.empty, 'No beats yet');
+      assert.match(r.progress, /^Reading 1 of 2 · /);
+      assert.equal(r.subs.length, 2);
+      assert.match(r.subs[0], /^Dark Trap — 140 BPM · C minor · (Trap · )?8 bars · prod\. Tester$/, r.subs[0]);
+      assert.match(r.subs[1], /^Late Loop — 90 BPM · .*16 bars$/, r.subs[1]);
+      assert.ok(r.unusedTag);
+      assert.equal(r.noDupe, 2, 'the same file isn’t added twice');
+      assert.deepEqual(r.fast, ['Dark Trap']);
+      assert.deepEqual(r.search, ['Dark Trap']);
+      assert.ok(r.playing && r.stopped);
+      assert.equal(r.verifyBtn, 'Locked in');
+      assert.match(r.checked, /^90 BPM ✓/);
+      assert.match(r.feelSet, /· Drill ·/);
+      assert.deepEqual(r.song, { bpm: 90, track: true });
+      assert.ok(r.cuts.includes(4), `the drums come in at bar 5: cuts ${r.cuts}`);
+      assert.deepEqual(r.afterCut, ['4', '12']);
+      assert.equal(r.templates, 5);
+      assert.deepEqual(r.template, ['Intro', 'Verse'], 'a 16-bar beat fits the intro (snapped to the cut at bar 5) and one verse');
+      assert.notEqual(r.kickBefore, r.kickAfter);
+      assert.ok(r.reset);
+      assert.equal(r.report[0], '100%', 'one tempo checked, spot on');
+      assert.ok(r.report[3] !== '—', 'a drum fix scored');
+      assert.match(r.homeRow2, /^2 beats · /);
+      assert.equal(r.used, '1 song');
+      assert.deepEqual(r.after, { rows: 1, track: false, inDb: false });
+    },
+  },
+
+  {
+    name: 'beats everywhere: a demo on a beat from the library, a random beat to freewrite on, the Pocket drill on your own beat',
+    async run() {
+      const { sleep, until } = E2E;
+      const out = {};
+      const hits = Array.from({ length: 8 }, () => ({ kick: '1000000100100000', snare: '0000100000001000', hat: '1010101010101010' }));
+      const mk = (id, name, bpm) => ({ id, name, bpm, offset: 0, bars: 8, duration: 8 * (240 / bpm), created: Date.now(), blob: new Blob([new Uint8Array(64)], { type: 'audio/wav' }), hits, wave: new Array(32).fill(0.5), av: ANALYSIS_V, guess: { bpm, offset: 0, conf: 0.5, alts: [] }, tags: [] });
+      for (const b of [mk('bx1', 'Slow One', 78), mk('bx2', 'Mid One', 92)]) { await FP.db.put('beats', b); beatLite(b); }
+      beatsCache = null;
+      // a demo straight from a beat: it's picked
+      await demoSetup({ track: 'bx2' }); await sleep(400);
+      out.demoPick = document.querySelector('#dmb .chip.on')?.textContent;
+      out.demoBpm = document.querySelector('#dmbpm').textContent;
+      closeAllSheets(); await sleep(300);
+      // freewrite: a random beat
+      await freewriteSetup(); await sleep(400);
+      document.querySelector('[data-a="fwrand"]').click(); await sleep(200);
+      out.random = document.querySelector('#fwb .chip.on[data-track]')?.dataset.track;
+      closeAllSheets(); await sleep(300);
+      // the Pocket drill on one of your beats: its kicks and snares to land on
+      const r0 = Math.random; Math.random = () => 0.1;
+      const spec = drill('pocket').setup(3);
+      Math.random = r0;
+      out.pocket = { beat: spec.beat, name: spec.name, kick: spec.steps.kick.join(''), prompt: /Slow One|Mid One/.test(drill('pocket').prompt(spec)) };
+      for (const id of ['bx1', 'bx2']) await FP.db.del('beats', id);
+      S.beatsLite = [];
+      return out;
+    },
+    check(r, assert) {
+      assert.match(r.demoPick, /^Mid One/);
+      assert.equal(r.demoBpm, '92');
+      assert.ok(['bx1', 'bx2'].includes(r.random));
+      assert.ok(['bx1', 'bx2'].includes(r.pocket.beat));
+      assert.equal(r.pocket.kick, '1000000100100000');
+      assert.ok(r.pocket.prompt);
     },
   },
 ];

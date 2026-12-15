@@ -78,6 +78,8 @@ function crutchWords() {
 }
 /** A pattern's kick, snare and clap steps (of 16). */
 const drumsOf = (p) => new Set(range(16).filter((x) => ['kick', 'snare', 'clap'].some((t) => p.steps[t] && p.steps[t][x])));
+/** The Pocket drill's drums: a pattern, or a beat from your library (its usual kicks and snares). */
+const pocketPat = (s) => (s.beat ? { name: s.name, steps: s.steps } : pattern(s.pat));
 /**
  * How a line sits on the drums: fitted the way "Fit to the beat" fits it, how many of its stressed
  * syllables land on a kick or snare (out of as many as could). null for an empty line.
@@ -167,20 +169,24 @@ const DRILLS = [
     id: 'pocket', skill: 'flow', name: 'Pocket', kind: 'bars', beat: true,
     blurb: 'Land your stressed syllables on the kicks and snares',
     setup: (lv) => {
+      const bars = lv >= 5 ? 8 : 4;
+      // half the time, one of your own beats (when the library has some with drums read)
+      const lib = S.beatsLite || [];
+      if (lib.length && Math.random() < 0.5) { const b = pickAny(lib); return { beat: b.id, name: b.name, steps: b.steps, bpm: b.bpm, bars }; }
       const pats = patternsSorted().filter((p) => p.id !== 'p-blank' && drumsOf(p).size);
       const p = pickAny(pats.length ? pats : S.patterns);
-      return { pat: p.id, bpm: p.bpm || 90, bars: lv >= 5 ? 8 : 4 };
+      return { pat: p.id, bpm: p.bpm || 90, bars };
     },
-    prompt: (s) => { const p = pattern(s.pat); return `Write ${s.bars} bars for <b class="drl-seed">${esc(p ? p.name : 'the beat')}</b> at ${s.bpm} BPM. Play it, then write so the words you stress fall on the kicks and snares. 8–16 syllables a bar.`; },
+    prompt: (s) => { const p = pocketPat(s); return `Write ${s.bars} bars for <b class="drl-seed">${esc(p ? p.name : 'the beat')}</b> at ${s.bpm} BPM. Play it, then write so the words you stress fall on the kicks and snares. 8–16 syllables a bar.`; },
     live(text, s) {
-      const p = pocketOf(text, drumsOf(pattern(s.pat)));
+      const p = pocketOf(text, drumsOf(pocketPat(s)));
       if (!p) return { mark: '', note: '' };
       if (p.over) return { mark: 'no', note: `${p.n} syllables — too many for one bar` };
       const ok = (p.of ? p.on / p.of : 0.5) * Math.min(1, p.n / 8);
       return { mark: ok >= 0.8 ? 'ok' : ok >= 0.5 ? 'part' : 'no', note: `${p.n} syl · ${p.on}/${p.of || 0} stresses on the drums` };
     },
     score(lines, s) {
-      const d = drumsOf(pattern(s.pat));
+      const d = drumsOf(pocketPat(s));
       const per = lines.map((l) => { const p = pocketOf(l, d); return !p || p.over ? 0 : (p.of ? p.on / p.of : 0.5) * Math.min(1, p.n / 8); });
       const sum = per.reduce((a, x) => a + x, 0), on = per.filter((x) => x >= 0.8).length;
       return { score: pct(sum / s.bars), notes: [`${on} of ${s.bars} bars sit in the pocket`, per.some((x, i) => sylPieces(lines[i]).length > 16) ? 'Some bars had more than 16 syllables — too many to land' : 'Every bar fits in one bar of the beat'], stats: {} };
@@ -426,7 +432,8 @@ function runDrill(d, { session = false, spec: over = null, demo = null } = {}) {
   const beatBtn = $d('#dbeat');
   const setBeat = (on) => {
     beatOn = on;
-    if (on) { const p = pattern(spec.pat); audio.play({ kind: 'drill', bpm: spec.bpm, getBar: () => p.steps, click: false }); } else audio.stop();
+    if (on && spec.beat) playLibraryBeat(spec);
+    else if (on) { const p = pattern(spec.pat); audio.play({ kind: 'drill', bpm: spec.bpm, getBar: () => p.steps, click: false }); } else audio.stop();
     if (beatBtn) beatBtn.innerHTML = `${icon(on ? 'stop' : 'play', 'sm')}${on ? 'Stop the beat' : 'Play the beat'}`;
   };
   if (beatBtn) beatBtn.addEventListener('click', () => { setBeat(!beatOn); inp.focus(); });
@@ -536,14 +543,26 @@ function Workshop() {
   VA.wsdemo = (el) => { const x = demoDrillSpecs().find((y) => y.d.id === el.dataset.id); if (x) runDrill(x.d, { spec: x.spec, demo: x.f }); };
 }
 
+/** A library beat for the Pocket drill: its loudest 8 bars, over and over. */
+async function playLibraryBeat(spec) {
+  const rec = await db.get('beats', spec.beat), lite = (S.beatsLite || []).find((x) => x.id === spec.beat);
+  if (!rec) { toast('That beat isn’t in your library any more'); return; }
+  let buf;
+  try { buf = await audio.decode(rec.blob); } catch (e) { toast('Couldn’t play that beat'); return; }
+  const from = loudestBar(lite || rec), n = Math.min(8, rec.bars - from), barS = 240 / rec.bpm;
+  audio.play({ kind: 'drill', bpm: rec.bpm, click: false, beat: (bar, step, t) => { if (step === 0 && bar % n === 0) audio.loopAt(t, { buffer: buf, offset: rec.offset + from * barS, bars: n, bpm: rec.bpm }); } });
+}
+
 // ---------- for your demo: drills on its beat and at its length, the bars sent into it ----------
 const activeDemo = () => S.files.filter((f) => f.demo && statusOf(f) !== 'done').sort(byUpd)[0] || null;
 function demoDrillSpecs() {
   const f = activeDemo();
   if (!f) return [];
   const out = [], p = pattern(f.beat.def);
-  // Pocket needs the demo's drum pattern (an imported beat with its drums off has none to score against)
-  if (!(f.track && !f.track.drums) && p && drumsOf(p).size) out.push({ f, d: drill('pocket'), spec: { pat: p.id, bpm: f.bpm }, why: `On its beat, ${p.name} at ${f.bpm} BPM` });
+  // Pocket on the demo's beat: its own imported beat's drums (as read), or its drum pattern
+  const lib = f.track && (S.beatsLite || []).find((x) => x.id === f.track.id);
+  if (lib && !f.track.drums) out.push({ f, d: drill('pocket'), spec: { beat: lib.id, name: lib.name, steps: lib.steps, bpm: lib.bpm }, why: `On its own beat, ${lib.name} at ${lib.bpm} BPM` });
+  else if (!(f.track && !f.track.drums) && p && drumsOf(p).size) out.push({ f, d: drill('pocket'), spec: { pat: p.id, bpm: f.bpm }, why: `On its beat, ${p.name} at ${f.bpm} BPM` });
   const ws = f.sheet.filter((r) => r.type === 'bar' && r.cells.some((c) => c.trim())).map((r) => syl.count(barView(r.cells).text));
   const target = f.target || (ws.length ? Math.round(ws.reduce((a, n) => a + n, 0) / ws.length) : 12);
   out.push({ f, d: drill('steady'), spec: { target: clamp(target, 6, 20) }, why: `${target} syllables a bar, its length` });
