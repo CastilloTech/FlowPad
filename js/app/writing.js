@@ -614,6 +614,73 @@ function bankPick(onPick, { prev = '', target = null } = {}) {
 }
 
 // =====================================================================
+// THE SONG BRIEF — what a song is about before you write it: the topic, its mood, a hook line and
+// key words. The rhymes that fit it come first, the Words panel starts from it, Flow mode prompts
+// from it when you stall, and banked bars that use it rank higher.
+// =====================================================================
+const BRIEF_MOODS = ['Hungry', 'Proud', 'Dark', 'Hurt', 'Grateful', 'Angry', 'Chill', 'Bittersweet', 'Hype', 'Reflective'];
+const hasBrief = (f) => !!(f && f.brief && (f.brief.topic || f.brief.hook || f.brief.mood || (f.brief.words || []).length));
+/** A brief in one line: About · mood · “hook”. */
+const briefLine = (f) => (hasBrief(f) ? [f.brief.topic, f.brief.mood, f.brief.hook ? `“${f.brief.hook}”` : ''].filter(Boolean).join(' · ') || (f.brief.words || []).join(', ') : '');
+/** The brief's words (and what its topic brings to mind) as a set — cached per brief. */
+let briefMemo = { key: '', set: new Set() };
+function briefSet(f) {
+  if (!hasBrief(f)) return new Set();
+  const key = JSON.stringify(f.brief);
+  if (briefMemo.key !== key) briefMemo = { key, set: FP.kit.briefWords(f.brief) };
+  return briefMemo.set;
+}
+/** What the topic brings to mind (online, or the offline themes), kept on the brief so it works offline after. */
+async function briefRelated(f) {
+  const t = f.brief && f.brief.topic;
+  if (!t) { if (f.brief) delete f.brief.rel; return; }
+  const seeds = [t, ...t.toLowerCase().split(/[^a-z]+/).filter((w) => w.length > 3)].slice(0, 3);
+  const out = [];
+  for (const s of seeds) {
+    const r = await words.associate(s);
+    r.groups.filter((g) => !/Describing/.test(g.title)).forEach((g) => g.list.slice(0, 12).forEach((x) => { if (!x.word.includes(' ') && !out.includes(x.word)) out.push(x.word); }));
+    if (out.length >= 30) break;
+  }
+  if (f.brief && f.brief.topic === t) { f.brief.rel = out.slice(0, 30); saveSoon('files', f); }
+}
+/** Edit a song's brief. onDone() after it's saved. */
+function briefSheet(f, onDone) {
+  const b = f.brief || {};
+  let mood = b.mood || '';
+  const sh = sheet({
+    title: 'Song brief',
+    html: `<p class="msg">What it’s about before you write it. The rhymes that fit it come first, and Flow mode prompts from it when you stall.</p>
+      <label class="fld"><span>About</span><input class="field" id="brt" value="${esc(b.topic || '')}" placeholder="Leaving my hometown, a night that changed things…" autocomplete="off" enterkeyhint="next"></label>
+      <div class="fld"><span>Mood</span><div class="chips" id="brm">${BRIEF_MOODS.map((m) => `<button type="button" class="chip sm${m === mood ? ' on' : ''}" data-m="${m}" aria-pressed="${m === mood}">${m}</button>`).join('')}</div></div>
+      <label class="fld"><span>Hook line</span><input class="field" id="brh" value="${esc(b.hook || '')}" placeholder="The line it all comes back to" autocomplete="off" enterkeyhint="next"></label>
+      <label class="fld"><span>Key words</span><input class="field" id="brw" value="${esc((b.words || []).join(', '))}" placeholder="highway, Mama, receipts" autocomplete="off" enterkeyhint="done"></label>
+      <div class="sheet-actions">${hasBrief(f) ? '<button type="button" class="btn" data-a="brclr">Clear</button>' : '<button type="button" class="btn" data-close>Cancel</button>'}<button type="button" class="btn primary" data-a="brsave">Save</button></div>`,
+    actions: {
+      brclr: () => { delete f.brief; saveSoon('files', f); sh.close(); toast('Brief cleared'); if (onDone) onDone(); },
+      brsave: () => {
+        const v = (id) => $(id, sh.el).value.trim();
+        const topicWas = b.topic;
+        f.brief = { topic: v('#brt'), mood, hook: v('#brh'), words: v('#brw').split(/\s*,\s*/).map((x) => x.trim()).filter(Boolean).slice(0, 20) };
+        if (b.rel && topicWas === f.brief.topic) f.brief.rel = b.rel;
+        if (!hasBrief(f)) delete f.brief;
+        saveSoon('files', f);
+        sh.close();
+        toast(hasBrief(f) ? 'Brief saved — rhymes on it come first' : 'Brief cleared');
+        if (hasBrief(f) && !f.brief.rel) briefRelated(f).catch(() => {});
+        if (onDone) onDone();
+      },
+    },
+  });
+  $('#brm', sh.el).addEventListener('click', (e) => {
+    const c = e.target.closest('[data-m]');
+    if (!c) return;
+    mood = mood === c.dataset.m ? '' : c.dataset.m;
+    $$('#brm [data-m]', sh.el).forEach((x) => { x.classList.toggle('on', x.dataset.m === mood); x.setAttribute('aria-pressed', String(x.dataset.m === mood)); });
+  });
+  setTimeout(() => { const t = $('#brt', sh.el); if (t && !b.topic) t.focus(); }, 60);
+}
+
+// =====================================================================
 // FREEWRITES — every one in the Freewrites folder on the home screen, named by when you wrote it.
 // =====================================================================
 const fwProject = () => S.projects.find((p) => p.kind === 'freewrites');

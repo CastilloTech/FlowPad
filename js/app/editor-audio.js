@@ -646,7 +646,7 @@ function editorAudio(ed) {
 
   // ----- Takes panel + recorder -----
   let recOn = false, autoDrums = false, takes = [], playingId = null, hearing = false, counting = false;
-  let recSec = null; // recording one section: its name (the take is named for it)
+  let recSec = null, recPunch = false; // recording one section: its name (the take is named for it); a punch-in
   const wantWords = () => S.settings.recWords !== false && voice.supported();
 
   /** Takes first; how recording behaves lives behind the options button. */
@@ -680,9 +680,10 @@ function editorAudio(ed) {
     const ul = $('#takes');
     if (!ul) return;
     $('#tc').textContent = takes.length || '';
-    ul.innerHTML = takes.length
+    const lined = takes.some((t) => t.timing && t.timing.drums && t.timing.log && t.timing.log.length);
+    ul.innerHTML = (lined ? `<li class="take song"><button class="play" data-a="songcomp" aria-label="Whole song">${icon('flow')}</button><div class="row-main" data-a="songcomp"><div class="row-t">Whole song</div><div class="row-s">Each bar from its best take · mix it, make a lyric video</div></div></li>` : '') + (takes.length
       ? takes.map((t) => `<li class="take" data-id="${t.id}"><button class="play" data-a="tplay" data-id="${t.id}" aria-label="Play ${esc(t.name)}">${icon(playingId === t.id ? 'pause' : 'play')}</button><div class="row-main"><div class="row-t">${esc(t.name)}${t.id === f.bestTake ? ' <span class="best">★ Best</span>' : t.sec && (f.bestSec || {})[t.sec] === t.id ? ` <span class="best">★ Best ${esc(t.sec)}</span>` : ''}</div><div class="take-bar"><div></div></div><div class="row-s">${fmtDur(t.duration)} · ${ago(t.created)}</div></div><button class="icon-btn muted" data-a="tmore" data-id="${t.id}" aria-label="Options for ${esc(t.name)}">${icon('more')}</button></li>`).join('')
-      : `<li class="takes-empty">${icon('mic')}<div><b>No takes yet</b><span>Press <b>Rec</b> below — the beat starts with you, and your words can land on the steps.</span></div></li>`;
+      : `<li class="takes-empty">${icon('mic')}<div><b>No takes yet</b><span>Press <b>Rec</b> below — the beat starts with you, and your words can land on the steps.</span></div></li>`);
   }
 
   function setRecUI(on) {
@@ -702,8 +703,9 @@ function editorAudio(ed) {
     counting = false;
     if (autoDrums) { autoDrums = false; T.drums = false; syncTransport(true); }
     const r = await rec.stop();
-    const sec = recSec;
+    const sec = recSec, punch = recPunch;
     recSec = null;
+    recPunch = false;
     setRecUI(false);
     if (!ed.gone) updateStrip(true); // drop the "Hearing" line
     if (!r || r.duration <= 0.5) return;
@@ -714,8 +716,8 @@ function editorAudio(ed) {
       bpm: clock.bpm, drums: clock.drums, lat: clock.lat, first: firstBar,
     };
     const all = await db.byIndex('recordings', 'fileId', f.id);
-    const take = { id: FP.uid(), fileId: f.id, name: sec ? `${sec} · take ${all.filter((x) => x.sec === sec).length + 1}` : `Take ${all.length + 1}`, blob: r.blob, mime: r.mime, duration: r.duration, created: Date.now(), timing };
-    if (sec) take.sec = sec;
+    const take = { id: FP.uid(), fileId: f.id, name: sec ? `${sec} · take ${all.filter((x) => (punch ? x.punch === sec : x.sec === sec)).length + 1}` : `Take ${all.length + 1}`, blob: r.blob, mime: r.mime, duration: r.duration, created: Date.now(), timing };
+    if (sec && punch) take.punch = sec; else if (sec) take.sec = sec;
     if (heard) {
       const h = await heard;
       take.heard = h.phrases.map((p) => ({ text: p.text, tFirst: p.tFirst - r.t0, tLast: p.tLast - r.t0 }));
@@ -954,25 +956,58 @@ function editorAudio(ed) {
    * download or share. First: how it's finished.
    */
   const VOCALS = [['raw', 'Raw', 'Just balanced and mastered'], ['clean', 'Clean', 'Noise and rumble out, an even level, a little room'], ['radio', 'Radio', 'Brighter, compressed harder, right up front'], ['lofi', 'Lo-fi', 'Darker and narrower, more room']];
-  function exportMix(t, rawName) {
+  /**
+   * What gets mixed: one take, or the whole song put together from takes.
+   * { name (the file), voice() → the vocal as an AudioBuffer, stems (renderStems' timing: steps,
+   * getBar, track, firstBar, lag, songBpm), lyrics() → bars for the lyric video ({ at, dur, cells,
+   * label }), raw: { name, blob } — the take as recorded, to download instead }.
+   */
+  function takeSource(t, rawName) {
+    const seq = barLines(f), tk = trackReady(), tm = t.timing;
+    return {
+      name: `${f.title} - ${t.name} (with beat).wav`,
+      raw: { name: rawName, blob: t.blob },
+      voice: async () => { let v = bufs.get(t.id); if (!v) { v = await audio.decode(t.blob); bufs.set(t.id, v); } return v; },
+      stems: {
+        steps: tm.log,
+        getBar: tk && !f.track.drums ? null : (b) => barSteps(f, seq.length ? seq[b % seq.length] : -1),
+        track: tk ? { buffer: tk.buf, offset: tk.rec.offset, bars: tk.rec.bars, bpm: tk.rec.bpm, rate: tm.bpm / tk.rec.bpm } : null,
+        firstBar: tm.first || 0,
+        lag: (tm.lat || 0) + 0.02,
+        songBpm: tm.bpm,
+      },
+      // the bars the take ran through, each at its moment in the take (the words it wrote, if it wrote them)
+      lyrics: () => {
+        const lag = (tm.lat || 0) + 0.02, secs = sectionsOfBars(), out = [], starts = new Map();
+        tm.log.forEach((e) => { if (e.step === 0 && e.bar >= (tm.first || 0) && !starts.has(e.bar)) starts.set(e.bar, e.t); });
+        starts.forEach((t0, b) => {
+          const j = t.bars && t.bars[b] != null ? t.bars[b] : seq.length ? ((b % seq.length) + seq.length) % seq.length : -1;
+          if (j < 0 || !rows[seq[j]] || t0 + lag > t.duration) return;
+          out.push({ at: t0 + lag, dur: starts.has(b + 1) ? starts.get(b + 1) - t0 : 240 / tm.bpm, cells: rows[seq[j]].cells, label: secs[j] && secs[j].first === j ? secs[j].name : '' });
+        });
+        return out;
+      },
+    };
+  }
+  function exportMix(src) {
     let target = S.settings.mixTarget || -14;
     let vocal = S.settings.mixVocal || (S.settings.mixPolish === false ? 'raw' : 'clean');
     const sub = () => VOCALS.find(([k]) => k === vocal)[2];
     const sh = sheet({
       title: 'Mix & master',
-      html: `<p class="msg">Your take over the beat, balanced and brought up to a finished loudness.</p>
+      html: `<p class="msg">${src.song ? 'Your song — each bar from its best take — over the beat' : 'Your take over the beat'}, balanced and brought up to a finished loudness.</p>
         <div class="set-row col"><div><div class="lbl">Vocal</div><div class="sub" id="mvsub">${esc(sub())}</div></div><div class="seg wide" id="mvoc">${VOCALS.map(([k, l]) => `<button data-v="${k}" class="${vocal === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
         <div class="set-row"><div><div class="lbl">Loudness</div><div class="sub">Streaming services play everything at about −14</div></div><div class="seg" id="mtgt">${[[-14, 'Streaming'], [-9, 'Loud']].map(([v, l]) => `<button data-v="${v}" class="${target === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>
         <div class="sheet-actions"><button class="btn" data-close>Cancel</button><button class="btn primary" data-a="mgo">Mix it</button></div>
-        <p class="src">Only want your voice? <button class="link" data-a="mraw">Download the raw take</button></p>`,
+        ${src.raw ? '<p class="src">Only want your voice? <button class="link" data-a="mraw">Download the raw take</button></p>' : ''}`,
       actions: {
-        mraw: () => { sh.close(); download(rawName, t.blob); },
+        mraw: () => { sh.close(); download(src.raw.name, src.raw.blob); },
         mgo: () => {
           S.settings.mixVocal = vocal;
           S.settings.mixTarget = target;
           saveSettings();
           sh.close();
-          runMix(t, vocal, target);
+          runMix(src, vocal, target);
         },
       },
     });
@@ -1003,13 +1038,12 @@ function editorAudio(ed) {
     chans.forEach((c, i) => b.copyToChannel(c, i));
     return b;
   };
-  async function runMix(t, vocal, target) {
+  async function runMix(src, vocal, target) {
     const preset = vocal === 'raw' ? null : vocal, P = preset && FP.mix.PRESETS[preset];
     // a few seconds on a phone for a long take: say so until it's ready
-    const busy = sheet({ title: 'Mixing & mastering…', html: `<p class="msg">${P ? 'Cleaning up and measuring your vocal, balancing it over the beat, then' : 'Balancing your take over the beat, then'} bringing it up to ${target} LUFS. A long take can take a little while.</p><div class="mbar"><i></i></div>` });
+    const busy = sheet({ title: 'Mixing & mastering…', html: `<p class="msg">${P ? 'Cleaning up and measuring your vocal, balancing it over the beat, then' : 'Balancing your vocal over the beat, then'} bringing it up to ${target} LUFS. A long ${src.song ? 'song' : 'take'} can take a little while.</p><div class="mbar"><i></i></div>` });
     try {
-      let voice = bufs.get(t.id);
-      if (!voice) { voice = await audio.decode(t.blob); bufs.set(t.id, voice); }
+      const voice = await src.voice();
       // the room's hiss and hum out first (measured in the count-in and the gaps), in the worker
       let clean = voice, noise = null;
       if (P) {
@@ -1017,18 +1051,7 @@ function editorAudio(ed) {
         noise = dn.cutDb;
         if (noise < 0) clean = toBuffer([dn.chan], voice.sampleRate);
       }
-      const seq = barLines(f), tk = trackReady(), tm = t.timing;
-      const stems = await audio.renderStems({
-        voice: clean,
-        original: voice,
-        chain: P ? P.chain : null,
-        steps: tm.log,
-        getBar: tk && !f.track.drums ? null : (b) => barSteps(f, seq.length ? seq[b % seq.length] : -1),
-        track: tk ? { buffer: tk.buf, offset: tk.rec.offset, bars: tk.rec.bars, bpm: tk.rec.bpm, rate: tm.bpm / tk.rec.bpm } : null,
-        firstBar: tm.first || 0,
-        lag: (tm.lat || 0) + 0.02,
-        songBpm: tm.bpm,
-      });
+      const stems = await audio.renderStems({ voice: clean, original: voice, chain: P ? P.chain : null, ...src.stems });
       // the A/B's beat, as something to play (one copy) — the worker gets the stems themselves
       const beatBuf = stems.beat && toBuffer(stems.beat, stems.rate);
       // the vocal balanced over the beat, then mastered: in a worker, the screen stays smooth
@@ -1038,7 +1061,7 @@ function editorAudio(ed) {
       const mixBuf = toBuffer(m.chans, stems.rate), len = mixBuf.length;
       m.chans = null;
       const blob = audio.encodeWav(mixBuf);
-      const name = `${f.title} - ${t.name} (with beat).wav`;
+      const name = src.name;
       const file = window.File && new File([blob], name, { type: 'audio/wav' });
       const canShare = navigator.canShare && file && navigator.canShare({ files: [file] });
       const mb = (blob.size / 1048576).toFixed(1);
@@ -1046,6 +1069,7 @@ function editorAudio(ed) {
       if (Number.isFinite(m.lufs) && m.lufs < target - 0.6) m.report.short = true; // stopped short: louder would only crush it
       busy.close();
       finishMark(f, 'exported');
+      const lines = FP.kit.lyricLines(src.lyrics());
       // a fresh tap to share or save — the mixing took long enough that the browser wants one
       const ab = abPlayer(mixBuf, beatBuf, voice, m.lufs, m.rawLufs);
       const sh = sheet({
@@ -1054,11 +1078,13 @@ function editorAudio(ed) {
           ${mixSaid(m.report).length ? `<ul class="mrep">${mixSaid(m.report).map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
           <div class="ab"><button class="play" data-a="abplay" aria-label="Play">${icon('play')}</button><div class="seg wide" id="absel"><button data-v="mix" class="on">Mixed</button><button data-v="raw">Original</button></div></div>
           <p class="src ab-note">Both play at the same loudness, so you hear the mix — not just the volume.</p>
-          <div class="sheet-actions">${canShare ? '<button class="btn" data-a="mshare">Share</button>' : ''}<button class="btn primary" data-a="msave">Download</button></div>`,
+          <div class="sheet-actions">${canShare ? '<button class="btn" data-a="mshare">Share</button>' : ''}<button class="btn primary" data-a="msave">Download</button></div>
+          ${lines.length && lyricVideo.supported() ? `<button class="btn block" data-a="mvid">${icon('play', 'sm')}Make a lyric video</button><p class="src">The mix with your words lighting up as they’re rapped — made on this device, in real time.</p>` : ''}`,
         actions: {
           abplay: (b) => { const on = ab.toggle(); b.classList.toggle('on', on); b.innerHTML = icon(on ? 'stop' : 'play'); },
           mshare: () => { sh.close(); navigator.share({ files: [file], title: name }).catch(() => {}); doneNudge(); },
           msave: () => { sh.close(); download(name, blob); doneNudge(); },
+          mvid: () => { sh.close(); lyricVideo({ buffer: mixBuf, lines, title: f.title, sub: [src.song ? '' : src.takeName, `${Math.round(f.bpm)} BPM`].filter(Boolean).join(' · '), bpm: f.bpm, name: name.replace(/\.wav$/, ''), onDone: doneNudge }); },
         },
       });
       $('#absel', sh.el).addEventListener('click', (e) => {
@@ -1072,7 +1098,7 @@ function editorAudio(ed) {
     } catch (e) {
       console.error(e);
       busy.close();
-      toast('Couldn’t mix this take in this browser');
+      toast(`Couldn’t mix this ${src.song ? 'song' : 'take'} in this browser`);
     }
   }
   /**
@@ -1117,6 +1143,183 @@ function editorAudio(ed) {
     return api;
   }
 
+  // ----- the whole song from its takes: each bar from the take that sings it -----
+  /**
+   * Song bar j → its section: { name, key ("Hook#2": the 2nd Hook), first (its first bar), link }.
+   * Bars above the first label belong to the song's title.
+   */
+  function sectionsOfBars() {
+    const out = [], seen = {};
+    let sec = { name: f.title, key: '', first: 0, link: null };
+    rows.forEach((x) => {
+      if (x.type === 'label') { seen[x.text] = (seen[x.text] || 0) + 1; sec = { name: x.text, key: `${x.text}#${seen[x.text]}`, first: out.length, link: x.link || null }; }
+      else if (x.type === 'bar') out.push(sec);
+    });
+    return out;
+  }
+  /** Linked sections (hooks): each bar → the same bar of another copy, to borrow its take. */
+  function linkedAliases(secs) {
+    const groups = {}, alias = new Map();
+    secs.forEach((s, j) => { if (s.link) ((groups[s.link] = groups[s.link] || {})[s.key] = groups[s.link][s.key] || []).push(j); });
+    Object.values(groups).forEach((g) => {
+      const parts = Object.values(g);
+      parts.forEach((p, i) => { const other = parts[i === 0 ? 1 : 0]; if (other) p.forEach((j, k) => { if (other[k] != null) alias.set(j, other[k]); }); });
+    });
+    return alias;
+  }
+  /**
+   * The song's takes, read for which bars have a voice on them, and the comp: per bar, the take
+   * picked for its section (unless a newer punch-in covers it), else the newest one that sings it.
+   * Takes recorded without the beat, or at another tempo, can't be lined up and are left out.
+   */
+  async function songComp() {
+    const seq = barLines(f), L = seq.length, secs = sectionsOfBars();
+    const all = (await db.byIndex('recordings', 'fileId', f.id))
+      .filter((t) => t.timing && t.timing.drums && t.timing.log && t.timing.log.length && Math.abs((t.timing.bpm || f.bpm) - f.bpm) < 0.01);
+    const list = [];
+    for (const t of all) {
+      let buf = bufs.get(t.id);
+      if (!buf) { try { buf = await audio.decode(t.blob); bufs.set(t.id, buf); } catch (e) { continue; } }
+      const ch = buf.getChannelData(0), floor = Math.max(0.004, audio.peakOf(buf) * 0.06); // about 24 dB under its loudest
+      const bars = new Map();
+      FP.kit.takeBars(t.timing, buf.duration, L).forEach((v, j) => { if (FP.kit.activity(ch, buf.sampleRate, v.a, v.b, floor) >= 0.08) bars.set(j, v); });
+      if (bars.size) list.push({ id: t.id, created: t.created, punch: !!t.punch, bars, t, buf });
+    }
+    const pick = (j) => { const s = secs[j]; return (s && ((f.comp || {})[s.key] || (f.bestSec || {})[s.name])) || null; };
+    const plan = FP.kit.comp(L, list, { pick, alias: linkedAliases(secs) });
+    return { L, seq, secs, list, plan };
+  }
+  /** The comp's vocal: its stretches of takes laid end to end, cross-faded where they meet (mono, 44.1 kHz). */
+  async function compVoice(c) {
+    const barDur = 240 / f.bpm, rate = 44100, OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    const segs = FP.kit.segments(c.plan, barDur, { duration: (id) => c.list.find((x) => x.id === id).buf.duration });
+    const len = Math.ceil((c.L * barDur + 0.6) * rate);
+    const off = new OAC(1, len, rate);
+    for (const s of segs) {
+      const buf = c.list.find((x) => x.id === s.id).buf, src = off.createBufferSource(), g = off.createGain();
+      const at = Math.max(0, s.at), from = s.from + (at - s.at), dur = s.to - from;
+      if (dur <= 0) continue;
+      src.buffer = buf;
+      g.gain.setValueAtTime(0, at);
+      g.gain.linearRampToValueAtTime(1, at + s.fadeIn);
+      g.gain.setValueAtTime(1, Math.max(at + s.fadeIn, at + dur - s.fadeOut));
+      g.gain.linearRampToValueAtTime(0, at + dur);
+      src.connect(g).connect(off.destination);
+      src.start(at, from, dur);
+    }
+    return off.startRendering();
+  }
+  /** The song's beat on the clock, as the transport would play it: every bar once, from bar 1. */
+  function songSteps(L) {
+    const out = [], base = 60 / f.bpm / 4, sw = f.swing || 0;
+    let t = 0;
+    for (let b = 0; b < L; b++) for (let k = 0; k < 16; k++) { out.push({ t: +t.toFixed(5), bar: b, step: k, n: 16 }); t += sw ? (k % 2 === 0 ? base * (1 + sw) : base * (1 - sw)) : base; }
+    return out;
+  }
+  function songSource(c) {
+    const tk = trackReady(), barDur = 240 / f.bpm;
+    return {
+      song: true,
+      name: `${f.title} (song).wav`,
+      voice: () => compVoice(c),
+      stems: {
+        steps: songSteps(c.L),
+        getBar: tk && !f.track.drums ? null : (b) => barSteps(f, c.seq[b]),
+        track: tk ? { buffer: tk.buf, offset: tk.rec.offset, bars: tk.rec.bars, bpm: tk.rec.bpm, rate: f.bpm / tk.rec.bpm } : null,
+        firstBar: 0, lag: 0, songBpm: f.bpm,
+      },
+      lyrics: () => c.seq.map((ri, j) => ({ at: j * barDur, dur: barDur, cells: rows[ri].cells, label: c.secs[j] && c.secs[j].first === j ? c.secs[j].name : '' })),
+    };
+  }
+  /** Bars a..z (song numbering) as "bar 5" or "bars 5–8". */
+  const barsLabel = (a, z) => (a === z ? `bar ${a + 1}` : `bars ${a + 1}–${z + 1}`);
+  /**
+   * Whole song: what each section is sung from, a take to pick for each, the bars nobody has sung
+   * yet (one tap to record them), a listen, and Mix & export — the song mixed and mastered as one
+   * file, with a lyric video to make from it.
+   */
+  async function compSheet() {
+    stopPlayer();
+    const sh = sheet({ title: 'Whole song', html: '<div class="loading">Reading your takes…</div>' });
+    let c, hear = null;
+    const nameOf = (id) => { const x = c.list.find((y) => y.id === id); return x ? x.t.name : ''; };
+    const draw = () => {
+      // the song's sections in order, each with the takes in it (bar runs) and the bars still empty
+      const secs = [];
+      c.secs.forEach((s, j) => { if (!secs.length || secs[secs.length - 1].key !== s.key || secs[secs.length - 1].z !== j - 1) secs.push({ ...s, a: j, z: j }); else secs[secs.length - 1].z = j; });
+      const written = (j) => rows[c.seq[j]].cells.some((x) => x.trim());
+      const sung = c.plan.filter(Boolean).length, toSing = c.plan.filter((p, j) => written(j)).length;
+      const html = secs.map((s) => {
+        const runs = [];
+        for (let j = s.a; j <= s.z; j++) {
+          const p = c.plan[j], id = p ? `${p.id}${p.from != null ? `<${p.from}` : ''}` : '';
+          if (runs.length && runs[runs.length - 1].id === id) runs[runs.length - 1].z = j; else runs.push({ id, p, a: j, z: j });
+        }
+        const has = c.list.filter((x) => [...x.bars.keys()].some((j) => j >= s.a && j <= s.z));
+        const chosen = (f.comp || {})[s.key] || '';
+        const parts = runs.map((r) => (r.p
+          ? `<li><b>${esc(barsLabel(r.a, r.z))}</b> ${esc(r.p.from != null ? `${nameOf(r.p.id)} (from ${c.secs[r.p.from].name})` : nameOf(r.p.id))}</li>`
+          : `<li class="gap"><b>${esc(barsLabel(r.a, r.z))}</b> ${[...Array(r.z - r.a + 1).keys()].some((k) => written(r.a + k)) ? `no take yet <button class="link" data-a="cprec" data-a0="${r.a}" data-z0="${r.z}">Record ${r.a === r.z ? 'it' : 'them'}</button>` : 'empty'}</li>`)).join('');
+        return `<div class="cp-s"><div class="cp-h"><span>${esc(s.name)}</span>${has.length > 1 ? `<select class="cp-pick" data-key="${esc(s.key)}" aria-label="Take for ${esc(s.name)}"><option value="">Newest take</option>${has.map((x) => `<option value="${x.id}" ${chosen === x.id ? 'selected' : ''}>${esc(x.t.name)}</option>`).join('')}</select>` : ''}</div><ul>${parts}</ul></div>`;
+      }).join('');
+      sh.el.querySelector('.sheet-b').innerHTML = !c.list.length
+        ? `<p class="msg">No takes to put together yet. Record over the beat — the whole song, a section (its label’s menu), or punch in a few bars (a bar’s ⋯ menu) — and the song is built from them here.</p>`
+        : `<p class="msg">${sung} of ${toSing} written ${toSing === 1 ? 'bar' : 'bars'} sung, from ${plural(new Set(c.plan.filter(Boolean).map((p) => p.id)).size, 'take')}. Each bar comes from the take picked for its section — a newer punch-in wins its bars — or else the newest take that sings it.</p>
+          <div class="cp">${html}</div>
+          <div class="sheet-actions"><button class="btn" data-a="cphear" id="cphear">${icon('play', 'sm')}Hear it</button><button class="btn primary" data-a="cpmix" ${sung ? '' : 'disabled'}>Mix & export</button></div>`;
+    };
+    sh.onclose = () => { if (hear) hear(); };
+    sh.el.addEventListener('change', (e) => {
+      const s = e.target.closest('.cp-pick');
+      if (!s) return;
+      f.comp = f.comp || {};
+      if (s.value) f.comp[s.dataset.key] = s.value; else delete f.comp[s.dataset.key];
+      saveSoon('files', f);
+      const pick = (j) => { const x = c.secs[j]; return (x && ((f.comp || {})[x.key] || (f.bestSec || {})[x.name])) || null; };
+      c.plan = FP.kit.comp(c.L, c.list, { pick, alias: linkedAliases(c.secs) });
+      draw();
+    });
+    sh.el.addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-a^="cp"]');
+      if (!b) return;
+      e.stopPropagation();
+      const a = b.dataset.a;
+      if (a === 'cprec') {
+        sh.close();
+        const a0 = +b.dataset.a0, z0 = +b.dataset.z0, s = c.secs[a0];
+        recordSection(c.seq[a0], c.seq[z0], `${s.name} · ${barsLabel(a0, z0)}`, { punch: true });
+      } else if (a === 'cpmix') {
+        sh.close();
+        exportMix(songSource(c));
+      } else if (a === 'cphear') {
+        if (hear) { hear(); return; }
+        b.disabled = true;
+        b.textContent = 'Getting it ready…';
+        try {
+          const src = songSource(c), voice = await src.voice();
+          const st = await audio.renderStems({ voice, ...src.stems });
+          if (!sh.el.isConnected) return;
+          const ctx = audio.ensure(), t0 = ctx.currentTime + 0.05, srcs = [];
+          audio.stop();
+          for (const ch of [st.beat, st.vocal]) { if (!ch) continue; const s = ctx.createBufferSource(); s.buffer = toBuffer(ch, st.rate); s.connect(ctx.destination); s.start(t0); srcs.push(s); }
+          const done = () => { srcs.forEach((s) => { s.onended = null; try { s.stop(); } catch (x) { /* done */ } }); hear = null; const hb = $('#cphear', sh.el); if (hb) hb.innerHTML = `${icon('play', 'sm')}Hear it`; };
+          srcs[srcs.length - 1].onended = done;
+          hear = done;
+          b.disabled = false;
+          b.innerHTML = `${icon('stop', 'sm')}Stop`;
+        } catch (err) {
+          console.error(err);
+          b.disabled = false;
+          b.innerHTML = `${icon('play', 'sm')}Hear it`;
+          toast('Couldn’t put the song together in this browser');
+        }
+      }
+    });
+    try { c = await songComp(); } catch (e) { console.error(e); sh.close(); toast('Couldn’t read the takes in this browser'); return; }
+    if (sh.el.isConnected) draw();
+  }
+  VA.songcomp = () => compSheet();
+
   VA.tmore = (el) => {
     const t = takes.find((x) => x.id === el.dataset.id);
     if (!t) return;
@@ -1126,7 +1329,7 @@ function editorAudio(ed) {
       // one way out: mixed over the beat (the raw take is a link inside); without the beat there's
       // nothing to line it up with, so it goes out as it is
       ...(t.timing && t.timing.drums && t.timing.log.length
-        ? [{ label: 'Export with the beat', icon: 'upload', hint: 'Mixed and mastered, one file to send (the raw take is in there too)', onClick: () => exportMix(t, name) }]
+        ? [{ label: 'Export with the beat', icon: 'upload', hint: 'Mixed and mastered, one file to send (the raw take is in there too)', onClick: () => exportMix({ ...takeSource(t, name), takeName: t.name }) }]
         : [{ label: 'Download', icon: 'download', hint: 'Recorded without the beat, so just your voice. Record with the beat on to export a mix', onClick: () => download(name, t.blob) }]),
       ...(t.heard && t.heard.length ? [{ label: 'Write its words into the steps', icon: 'pen', hint: 'Again, into empty or new bars', onClick: async () => { toast('Writing the words into the steps…'); await writeTake(t); } }] : []),
       ...(t.sec ? [{ label: (f.bestSec || {})[t.sec] === t.id ? `Unmark best for ${t.sec}` : `Best take for ${t.sec}`, icon: 'check', hint: 'One best take for each section', onClick: () => { const m = f.bestSec || (f.bestSec = {}); m[t.sec] = m[t.sec] === t.id ? null : t.id; saveSoon('files', f); loadTakes(); toast(m[t.sec] ? `“${t.name}” is the best ${t.sec}` : 'Cleared'); } }] : []),
@@ -1275,56 +1478,142 @@ function editorAudio(ed) {
 
   /**
    * Tap a cadence in: a bar of clicks counts you in, then you tap a bar of rhythm over the beat.
-   * The taps (minus your headphone delay) snap to the bar's grid; lay its words on it, use it as
-   * a guide to write into, or save it as a cadence.
+   * The taps (minus your headphone delay) snap to the bar's grid. Or mumble it: hum or mumble a
+   * flow with no words over 1, 2 or 4 bars of the beat, and the syllables it hears become each
+   * bar's rhythm. Lay the bars' words on it, use it as a guide to write into, or save it as a cadence.
    */
-  function tapCadence(r) {
+  function tapCadence(r, mode0 = 'tap') {
     stopPlayer();
     if (T.drums || T.click) { T.drums = T.click = false; updateTransportUI(); }
-    const R = rows[r], N = R.cells.length, barDur = 240 / f.bpm, text = barView(R.cells).text;
-    let taps = [], steps = [], running = false;
+    const R = rows[r], N = R.cells.length, barDur = 240 / f.bpm;
+    const seq = barLines(f), i0 = seq.indexOf(r), canMumble = rec.supported();
+    let mode = canMumble ? mode0 : 'tap', nb = S.settings.mumbleBars || 1;
+    let taps = [], got = [], running = false; // got: [{ ri, steps }], one per bar
+    const lenFor = () => Math.max(1, Math.min(nb, seq.length - i0));
+    const dotsHTML = () => (got.length ? got : [{ ri: r, steps: [] }]).map((g) => `<div class="tdrow">${got.length > 1 ? `<span class="tdn">${seq.indexOf(g.ri) + 1}</span>` : ''}${ed.flowDots(g.steps, rows[g.ri].cells.length)}</div>`).join('');
     const sh = sheet({
-      title: 'Tap a cadence',
-      html: `<p class="msg">A bar of clicks counts you in — then tap the rhythm for one bar, over the beat. Don’t think about words yet.</p>
+      title: 'Your own cadence',
+      html: `${canMumble ? `<div class="seg wide" id="tmode"><button data-m="tap" class="${mode === 'tap' ? 'on' : ''}">Tap it</button><button data-m="mumble" class="${mode === 'mumble' ? 'on' : ''}">Mumble it</button></div>` : ''}
+        <p class="msg" id="tmsg"></p>
+        <div class="set-row" id="tlenrow"><div class="lbl">Bars</div><div class="seg" id="tlen">${[1, 2, 4].map((n) => `<button data-n="${n}" class="${n === nb ? 'on' : ''}">${n}</button>`).join('')}</div></div>
         <button class="tapbig" id="ttap" disabled>Tap the rhythm</button>
-        <div class="tdots" id="tdots">${ed.flowDots([], N)}</div>
+        <div class="tdots" id="tdots">${dotsHTML()}</div>
         <p class="src" id="tres">${N === 16 ? '16ths' : N === 12 ? 'Triplets' : 'Fast triplets'} · ${f.bpm} BPM</p>
         <div class="sheet-actions"><button class="btn primary" id="tgo">Start</button></div>
         <div id="tuse" hidden>
-          ${text ? '<button class="btn block" data-a="tlay">Lay this bar’s words on it</button>' : ''}
+          <button class="btn block" data-a="tlay" id="tlayb">Lay the words on it</button>
           <button class="btn block" data-a="tguide">Use it as a guide to write into</button>
-          <button class="btn block" data-a="tsave">Save it as a cadence</button>
+          <button class="btn block" data-a="tsave" id="tsaveb">Save it as a cadence</button>
         </div>`,
       actions: {
-        tlay: () => { sh.close(); R.cells = SH.applyFlow(text, steps, N); commit(); toast('Words laid on your cadence', { label: 'Undo', fn: ed.undo }); },
-        tguide: () => { sh.close(); R.guide = steps; commit(); activate(r, steps[0]); toast('Guide set — type, and each word lands in the next slot', { label: 'Undo', fn: ed.undo }); },
+        tlay: () => {
+          sh.close();
+          got.forEach((g) => { const text = barView(rows[g.ri].cells).text; if (text && g.steps.length) rows[g.ri].cells = SH.applyFlow(text, g.steps, rows[g.ri].cells.length); });
+          commit();
+          toast(got.length > 1 ? `Words laid on your cadence in ${plural(got.length, 'bar')}` : 'Words laid on your cadence', { label: 'Undo', fn: ed.undo });
+        },
+        tguide: () => {
+          sh.close();
+          const used = got.filter((g) => g.steps.length);
+          used.forEach((g) => { rows[g.ri].guide = g.steps; });
+          commit();
+          if (used.length) activate(used[0].ri, used[0].steps[0]);
+          toast(used.length > 1 ? `Guides set in ${plural(used.length, 'bar')} — type, and each word lands in the next slot` : 'Guide set — type, and each word lands in the next slot', { label: 'Undo', fn: ed.undo });
+        },
         tsave: async () => {
           sh.close();
           const name = await ask({ title: 'Name this cadence', value: `Cadence ${S.flows.length + 1}`, ok: 'Save' });
           if (!name) return;
-          S.flows.unshift({ id: FP.uid(), name, steps, n: N, user: true });
+          S.flows.unshift({ id: FP.uid(), name, steps: got[0].steps, n: rows[got[0].ri].cells.length, user: true });
           db.put('kv', { id: 'flows', list: S.flows });
           toast('Saved — find it under Rhythm in any bar’s ⋯ menu');
         },
       },
     });
     const el = sh.el, tap = $('#ttap', el), go = $('#tgo', el), res = $('#tres', el);
+    const showMode = () => {
+      $('#tmsg', el).textContent = mode === 'tap'
+        ? 'A bar of clicks counts you in — then tap the rhythm for one bar, over the beat. Don’t think about words yet.'
+        : 'A bar of clicks counts you in — then hum or mumble a flow over the beat, no words needed. Headphones keep the beat out of the mic.';
+      $('#tlenrow', el).hidden = mode === 'tap';
+      tap.hidden = mode !== 'tap';
+      go.textContent = mode === 'tap' ? 'Start' : 'Start mumbling';
+    };
+    showMode();
+    const tmode = $('#tmode', el);
+    if (tmode) tmode.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-m]');
+      if (!b || running) return;
+      mode = b.dataset.m;
+      $$('#tmode button', el).forEach((x) => x.classList.toggle('on', x === b));
+      showMode();
+    });
+    $('#tlen', el).addEventListener('click', (e) => {
+      const b = e.target.closest('[data-n]');
+      if (!b || running) return;
+      nb = +b.dataset.n;
+      S.settings.mumbleBars = nb;
+      saveSettings();
+      $$('#tlen button', el).forEach((x) => x.classList.toggle('on', x === b));
+    });
+    const show = () => {
+      $('#tdots', el).innerHTML = dotsHTML();
+      const hits = got.reduce((a, g) => a + g.steps.length, 0);
+      if (!hits) { res.textContent = mode === 'tap' ? 'No taps landed in the bar — press Start and tap after the count-in.' : 'Nothing heard in those bars — press Start and mumble after the count-in.'; $('#tuse', el).hidden = true; return; }
+      const grid = N === 16 ? '16ths' : N === 12 ? 'triplets' : 'fast triplets';
+      res.textContent = got.length > 1 ? `${plural(hits, 'hit')} over ${plural(got.length, 'bar')}` : `${plural(hits, 'hit')} · ${grid}`;
+      $('#tlayb', el).hidden = !got.some((g) => g.steps.length && barView(rows[g.ri].cells).text);
+      $('#tsaveb', el).hidden = got.length > 1;
+      $('#tuse', el).hidden = false;
+      buzz(12);
+    };
     const finish = () => {
-      if (!running) return;
+      if (!running || mode !== 'tap') return;
       running = false;
       tap.disabled = true;
       go.disabled = false;
       go.textContent = 'Tap again';
       const bar0 = audio.timeline().log.find((e) => e.bar === 0 && e.step === 0);
-      steps = bar0 ? FP.cadence.fromTaps(taps.map((t) => t - bar0.t), barDur, N) : [];
-      $('#tdots', el).innerHTML = ed.flowDots(steps, N);
-      if (!steps.length) { res.textContent = 'No taps landed in the bar — press Start and tap after the count-in.'; $('#tuse', el).hidden = true; return; }
-      res.textContent = `${plural(steps.length, 'hit')} · ${N === 16 ? '16ths' : N === 12 ? 'triplets' : 'fast triplets'}`;
-      $('#tuse', el).hidden = false;
-      buzz(12);
+      got = [{ ri: r, steps: bar0 ? FP.cadence.fromTaps(taps.map((t) => t - bar0.t), barDur, N) : [] }];
+      show();
     };
+    let mic = false;
+    async function mumble() {
+      const n = lenFor();
+      try { await rec.start(() => {}); } catch (e) { toast('Microphone blocked — allow access to mumble'); return; }
+      mic = true;
+      running = true;
+      go.disabled = true;
+      $('#tuse', el).hidden = true;
+      res.textContent = 'Listen… four clicks, then mumble your flow';
+      const cfg = transportCfg(true, { from: i0 });
+      audio.play({
+        ...cfg, kind: 'tap', bars: i0 + n, loop: false, countIn: 1, click: !cfg.getBar && !cfg.beat, words: null,
+        onStep: (b, k) => { if (k === 0 && b >= i0) res.textContent = `Bar ${b - i0 + 1} of ${n}…`; },
+        onStop: async () => {
+          if (!mic) return;
+          mic = false;
+          const log = audio.timeline().log, lag = audio.latency() + 0.02;
+          await new Promise((ok) => setTimeout(ok, 250)); // the last syllable's tail
+          const take = await rec.stop();
+          running = false;
+          go.disabled = false;
+          go.textContent = 'Mumble again';
+          if (!take) return;
+          res.textContent = 'Listening back…';
+          let an = { onsets: [] };
+          try { an = await voice.analyze(take.blob); } catch (e) { /* nothing heard */ }
+          if (!sh.el.isConnected) return;
+          const rel = log.map((e) => ({ ...e, t: e.t - take.t0 }));
+          got = FP.kit.onsetBars(an.onsets, rel, { lag, bpm: f.bpm, from: i0, to: i0 + n, grid: (b) => (rows[seq[b]] ? rows[seq[b]].cells.length : 16) })
+            .map((g) => ({ ri: seq[g.bar], steps: g.steps }));
+          show();
+        },
+      });
+    }
     go.addEventListener('click', () => {
       if (running) return;
+      if (mode === 'mumble') { mumble(); return; }
       running = true;
       taps = [];
       go.disabled = true;
@@ -1346,7 +1635,10 @@ function editorAudio(ed) {
       taps.push(audio.now() - Math.max(0, performance.now() - e.timeStamp) / 1000 - audio.latency());
       tap.classList.remove('hit'); void tap.offsetWidth; tap.classList.add('hit');
     });
-    sh.onclose = () => { if (running) { running = false; audio.stop(); } };
+    sh.onclose = () => {
+      if (running) { running = false; audio.stop(); }
+      if (mic) { mic = false; rec.stop(); }
+    };
   }
   function startTransport(countIn = 0) {
     // from the timeline's choice: where to start, and a stretch to go round (not while recording)
@@ -1366,8 +1658,10 @@ function editorAudio(ed) {
   /**
    * Record one section: a bar of clicks, then just its bars over the beat; the recording stops at
    * its last bar (with a moment for the last word). The take is named for the section.
+   * punch: a punch-in — the bar before plays as a lead-in (no clicks), and the take is kept as one
+   * (Whole song uses it over older takes for its bars).
    */
-  async function recordSection(a, z, title) {
+  async function recordSection(a, z, title, { punch = false } = {}) {
     const seq = barLines(f);
     const i0 = seq.findIndex((r) => r >= a);
     let i1 = -1;
@@ -1390,11 +1684,13 @@ function editorAudio(ed) {
     }
     recOn = true;
     recSec = title;
+    recPunch = punch;
     setRecUI(true);
-    counting = S.settings.countIn !== false;
+    const lead = punch && i0 > 0; // the bar before, as it plays in the song
+    counting = !lead && S.settings.countIn !== false;
     T.drums = true; autoDrums = true;
     firstBar = i0;
-    const cfg = transportCfg(true, { from: i0 }), me = {};
+    const cfg = transportCfg(true, { from: lead ? i0 - 1 : i0 }), me = {};
     E.spb = cfg.stepsPerBeat;
     audio.play({
       ...cfg, bars: i1 + 1, loop: false, countIn: counting ? 1 : 0,
@@ -1405,7 +1701,7 @@ function editorAudio(ed) {
       hearing = voice.start(audio.now, showHeard);
       if (hearing) showHeard('');
     }
-    toast(`Recording ${title} — it stops after its last bar`);
+    toast(punch ? `Punching in ${title}${lead ? ' — in after a bar of lead-in' : ''}` : `Recording ${title} — it stops after its last bar`);
   }
   /**
    * Rehearse: rows a..z looped over the beat, their words big on the screen and lit as the beat

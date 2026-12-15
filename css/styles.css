@@ -1375,3 +1375,42 @@ body.drl-on { overflow: hidden; }
 .tl-cut::after { content: ""; position: absolute; left: 4px; top: 2px; border: 5px solid transparent; border-top: 7px solid var(--accent); opacity: 0.75; }
 .tl-cut:hover::after, .tl-cut:focus-visible::after { opacity: 1; }
 .tl-wave .sg { position: absolute; top: 0; bottom: 0; width: 0; border-left: 1.5px dotted var(--accent); opacity: 0.7; pointer-events: none; }
+
+/* ---------- the song brief: a line at the top of the sheet, its sheet, its words marked ---------- */
+.brief-l { display: flex; align-items: center; gap: 6px; width: 100%; margin: -2px 0 8px; padding: 6px 10px; border: 0; border-radius: 10px; background: var(--surface-2); color: var(--muted); font: 500 13px/1.35 var(--font); text-align: left; cursor: pointer; }
+.brief-l span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.brief-l .i { flex: none; color: var(--accent); }
+.brief-l.empty { background: none; border: 1px dashed var(--line); color: var(--faint); }
+.fld { display: block; margin: 0 0 12px; }
+.fld > span { display: block; margin: 0 0 5px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.fld .chips { flex-wrap: wrap; }
+.chip.br { box-shadow: inset 0 -2px 0 var(--accent); }
+.fm-about { display: block; margin-top: 8px; color: var(--muted); }
+.fm-prompt { min-height: 1.4em; margin: 0 0 8px 34px; font-size: 15px; font-style: italic; color: var(--accent); opacity: 0; transition: opacity 0.6s ease; }
+.fm-prompt.show { opacity: 0.85; }
+
+/* ---------- your own cadence: tap or mumble, a row of dots per bar ---------- */
+.ftaps { display: flex; gap: 8px; margin: 4px 0 6px; }
+.ftaps .ftap { flex: 1; margin: 0; }
+.tdots { flex-direction: column; align-items: center; gap: 6px; }
+.tdrow { display: flex; align-items: center; gap: 8px; }
+.tdn { width: 18px; font-size: 12px; color: var(--faint); text-align: right; }
+#tmode { margin: 0 0 10px; }
+
+/* ---------- whole song: each section and the takes it's sung from ---------- */
+.take.song .row-main { cursor: pointer; }
+.take.song .play { color: var(--accent); }
+.cp { margin: 0 0 12px; }
+.cp-s { padding: 10px 0; border-bottom: 1px solid var(--line); }
+.cp-h { display: flex; align-items: center; gap: 8px; font-weight: 650; }
+.cp-h span { flex: 1; }
+.cp-pick { max-width: 55%; padding: 4px 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); color: var(--text); font: 13px var(--font); }
+.cp-s ul { margin: 6px 0 0; padding: 0; list-style: none; font-size: 14px; color: var(--muted); }
+.cp-s li { padding: 2px 0; }
+.cp-s li b { color: var(--text); font-weight: 600; margin-right: 4px; }
+.cp-s li.gap { color: var(--faint); }
+
+/* ---------- the lyric video, recording ---------- */
+.lv { display: flex; justify-content: center; margin: 0 0 10px; }
+.lv canvas { width: min(56vw, 240px); aspect-ratio: 9 / 16; height: auto; border-radius: 12px; background: #0d0d10; }
+.chip.br.pinned { box-shadow: inset 0 0 0 1.5px var(--accent), inset 0 -3px 0 var(--accent); }

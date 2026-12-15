@@ -57,7 +57,8 @@ async function load() {
 }
 
 syl.setCorpus(() => (S.cur ? `${S.cur.text}\n${S.cur.bank.join(' ')}` : S.searchWords || '')); // out of a song: what a rhyme search compares
-words.setCorpus(() => S.files.map((f) => f.text).join('\n'));
+// the words of every song, and of their briefs (so a brief's words come up as rhymes offline too)
+words.setCorpus(() => S.files.map((f) => (f.brief ? `${f.text}\n${[f.brief.topic, f.brief.hook, ...(f.brief.words || []), ...(f.brief.rel || [])].join(' ')}` : f.text)).join('\n'));
 
 (async function init() {
   try {

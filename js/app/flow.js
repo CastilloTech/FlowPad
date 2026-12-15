@@ -11,7 +11,8 @@
 // A goal (bars, minutes, or the day's rule-of-100 bars) fills a thin line at the top; it turns
 // warmer close to the end, and when you reach it the phone buzzes, a chime plays and a note says
 // so, then gets out of the way. The line you're typing sits in a box with its bar number, and the
-// lines above are numbered too. When you're done, the harvest: pick the lines that hit, copy them on.
+// lines above are numbered too. With a song brief, stalling for a few seconds brings up a prompt
+// from it (the topic, the hook, a key word). When you're done, the harvest: pick the lines that hit.
 
 /** Open Flow mode on the editor `ed`. Returns { close }; onClose runs once it's closed. */
 function flowMode(ed, { syncTransport, stopPlayer, updateTransportUI, sayTake, onClose, at = null, goal = null }) {
@@ -41,8 +42,9 @@ function flowMode(ed, { syncTransport, stopPlayer, updateTransportUI, sayTake, o
     <div class="fm-day" id="fmday"></div>
     <div class="fm-hit" id="fmhit" role="status" aria-live="polite"></div>
     <div class="fm-page" id="fmpage">
-      <p class="fm-intro" id="fmintro">${sec ? `Into <b>${esc(sec.text)}</b>: each line fills its next empty bar. ` : ''}Write without stopping. <b>Enter</b> starts the next bar. Don’t fix anything — shape it after.${canSay ? ' Or tap the mic and rap it.' : ''}</p>
+      <p class="fm-intro" id="fmintro">${sec ? `Into <b>${esc(sec.text)}</b>: each line fills its next empty bar. ` : ''}Write without stopping. <b>Enter</b> starts the next bar. Don’t fix anything — shape it after.${canSay ? ' Or tap the mic and rap it.' : ''}${hasBrief(f) ? `<span class="fm-about">${esc(briefLine(f))}</span>` : ''}</p>
       <div id="fmlines"></div>
+      <p class="fm-prompt" id="fmprompt" aria-live="polite"></p>
       <div class="fm-cur" id="fmcur"><span class="fm-n" id="fmn" aria-hidden="true">1</span><textarea class="fm-in" id="fmin" rows="1" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="enter" placeholder="Type bar 1 here" aria-label="Bar 1: the line you're writing"></textarea></div>
       <p class="fm-note" id="fmnote" hidden></p>
       <div class="fm-rhy" id="fmrhy" aria-label="Rhymes for your last word"></div>
@@ -220,6 +222,17 @@ function flowMode(ed, { syncTransport, stopPlayer, updateTransportUI, sayTake, o
     if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); next(); }
     else if (e.key === 'Escape') close();
   });
+  // ----- stalled? the song brief (writing.js) prompts: its topic, hook, mood, a key word -----
+  const prompts = FP.kit.briefPrompts(f.brief);
+  let lastKey = Date.now(), promptI = 0;
+  const promptEl = $f('#fmprompt');
+  const hidePrompt = () => promptEl.classList.remove('show');
+  const promptT = prompts.length ? setInterval(() => {
+    if (closed || saying || Date.now() - lastKey < 7000 || promptEl.classList.contains('show')) return;
+    promptEl.textContent = prompts[promptI++ % prompts.length];
+    promptEl.classList.add('show');
+  }, 1000) : 0;
+  inp.addEventListener('input', () => { lastKey = Date.now(); hidePrompt(); });
   inp.addEventListener('input', () => {
     // pasted lines (or a keyboard that slips a line break through): each becomes a bar
     if (inp.value.includes('\n')) {
@@ -404,6 +417,7 @@ function flowMode(ed, { syncTransport, stopPlayer, updateTransportUI, sayTake, o
     addLine(inp.value); // the line you were on counts too
     clearTimeout(rhymeT);
     clearInterval(goalT);
+    clearInterval(promptT);
     clearTimeout(hitT);
     if (isFreewrite(f)) {
       // a freewrite remembers how much and how long, for the Freewrites folder

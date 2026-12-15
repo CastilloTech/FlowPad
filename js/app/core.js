@@ -375,9 +375,9 @@ function ask({ title, value = '', placeholder = '', ok = 'Save', inputmode = 'te
   });
 }
 
-function confirmBox({ title, message, ok = 'OK', danger = false }) {
+function confirmBox({ title, message, ok = 'OK', danger = false, cancel = 'Cancel' }) {
   return new Promise((resolve) => {
-    const sh = sheet({ title, html: `<p class="msg">${esc(message)}</p><div class="sheet-actions"><button class="btn" data-close>Cancel</button><button class="btn ${danger ? 'danger' : 'primary'}" data-a="yes">${esc(ok)}</button></div>`, actions: { yes: () => { done = true; sh.close(); resolve(true); } } });
+    const sh = sheet({ title, html: `<p class="msg">${esc(message)}</p><div class="sheet-actions"><button class="btn" data-close>${esc(cancel)}</button><button class="btn ${danger ? 'danger' : 'primary'}" data-a="yes">${esc(ok)}</button></div>`, actions: { yes: () => { done = true; sh.close(); resolve(true); } } });
     let done = false;
     sh.onclose = () => { if (!done) resolve(false); };
   });
@@ -597,6 +597,7 @@ function fileMenu(f, inEditor) {
     title: f.title,
     items: [
       { label: 'Finish checklist', icon: 'flow', hint: (() => { const n = finishNext(f); return n ? `Next: ${n.short}` : 'Every step done'; })(), onClick: () => finishSheet(f) },
+      { label: 'Song brief', icon: 'pen', hint: briefLine(f) || 'What it’s about, its mood, the hook, key words', onClick: () => briefSheet(f, () => { if (inEditor && E && E.briefChanged) E.briefChanged(); }) },
       ...(inEditor && E ? [{ label: 'Rehearse the song', icon: 'loop', hint: 'Loop it over the beat, words lit as you go', onClick: () => E.rehearse() }] : []),
       { label: 'Share & export…', icon: 'share', hint: 'Copy, PDF, .txt', onClick: () => shareMenu(f) },
       { label: 'Move to…', icon: 'move', onClick: () => moveFile(f) },

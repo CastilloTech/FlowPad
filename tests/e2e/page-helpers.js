@@ -78,6 +78,44 @@ window.E2E = {
     }
     return false;
   },
+  /**
+   * A fake mic: FP.rec "records" a voice — tone bursts on the transport's steps where hit(bar, step)
+   * is true, each where it would be heard (the speaker delay + 20 ms later) — from start to stop.
+   */
+  fakeMic(hit) {
+    const ctx = FP.audio.ensure();
+    let t0 = 0;
+    FP.rec.supported = () => true;
+    FP.rec.start = async () => { t0 = ctx.currentTime; };
+    FP.rec.stop = async () => {
+      const rate = 22050, dur = ctx.currentTime - t0;
+      const off = new OfflineAudioContext(1, Math.ceil(dur * rate), rate);
+      for (const e of FP.audio.timeline().log) {
+        if (!hit(e.bar, e.step)) continue;
+        const at = e.t - t0 + FP.audio.latency() + 0.02;
+        if (at < 0 || at > dur - 0.17) continue;
+        const o = off.createOscillator(), g = off.createGain();
+        o.type = 'sawtooth'; o.frequency.value = 180;
+        g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(0.5, at + 0.02); g.gain.setValueAtTime(0.5, at + 0.1); g.gain.linearRampToValueAtTime(0, at + 0.14);
+        o.connect(g).connect(off.destination); o.start(at); o.stop(at + 0.16);
+      }
+      return { blob: E2E.wav((await off.startRendering()).getChannelData(0), rate), duration: dur, mime: 'audio/wav', t0 };
+    };
+  },
+  /** A new song with these rows (and tempo), opened. */
+  async songWith(title, rows, bpm = 90, extra = {}) {
+    await quickFile(); await E2E.sleep(600);
+    const f = S.cur;
+    Object.assign(f, { title, bpm, sheet: rows }, extra);
+    syncSheet(f);
+    await saveNow('files', f);
+    location.hash = '#/'; await E2E.sleep(300);
+    location.hash = `#/e/${f.id}`;
+    await E2E.until(() => document.body.classList.contains('ed') && document.querySelector('.blk.bar'), 10000);
+    await E2E.sleep(250);
+    return f;
+  },
+  barRow: (text, n = 16) => ({ type: 'bar', cells: text ? FP.sheet.spreadCells(text, 'even', n) : new Array(n).fill(''), pat: null, c: text ? 1 : 0 }),
   /** Put a file into a hidden file input. */
   choose(input, file) {
     const dt = new DataTransfer();
