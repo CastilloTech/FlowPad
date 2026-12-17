@@ -1109,7 +1109,7 @@ export default [
       assert.equal(r.applied, 'Late · · · night, · · · pen · · · tight, city lights glow · · ·');
       assert.match(r.toast, /“On the beat” appliedUndo/);
       assert.ok(r.undone.startsWith('Late'), r.undone);
-      assert.deepEqual(r.barMenu, ['Rhythm…', 'Punch in from here…', 'Insert bar above', 'Insert bar below', 'Clear bar', 'Move to bar bank', 'Delete bar']);
+      assert.deepEqual(r.barMenu, ['Rhythm…', 'Learn this bar’s cadence', 'Punch in from here…', 'Insert bar above', 'Insert bar below', 'Clear bar', 'Move to bar bank', 'Delete bar']);
       assert.deepEqual(r.flows.slice(0, 4), ['Spread evenly', 'One syllable per step', 'Fit to the beat', 'My flow']);
       assert.ok(r.flows.includes('Straight 8ths'));
     },
@@ -1964,8 +1964,8 @@ export default [
       const { sleep } = E2E;
       const out = {};
       syl.online = false; // scored by spelling alone: the same every run
-      // today's three are picked by the date; Steady is run on its own below (not as part of the session), so not one of them
-      todayDrills(); if (S.ws.today.ids.includes('steady')) S.ws.today.ids = S.ws.today.ids.map((id) => (id === 'steady' ? 'switch' : id));
+      // today's three are picked by the date and the weakest skills; here, three writing ones (the cadence gym has its own test), and not Steady, run on its own below
+      todayDrills(); S.ws.today.ids = ['multi', 'switch', 'daily'];
       out.home = document.querySelector('[data-go="#/w"] .row-s')?.textContent;
       location.hash = '#/w'; await sleep(500);
       out.today = document.querySelectorAll('.ws .list')[0].querySelectorAll('[data-a="wsd"]').length;
@@ -2061,8 +2061,247 @@ export default [
       assert.deepEqual(r.after, { go: 'Today’s session is done', disabled: true, done: 3 });
       assert.equal(r.streak0, 0, 'yesterday missed: no streak');
       assert.equal(r.streak1, 3, 'a day an old shield covered still counts');
-      assert.deepEqual(r.merge, { xp: { rhyme: 70, flow: 90, range: 0 }, best: { chain: 60, pocket: 30 }, sessions: 3 });
+      assert.deepEqual(r.merge, { xp: { rhyme: 70, flow: 90, range: 0, cadence: 0 }, best: { chain: 60, pocket: 30 }, sessions: 3 });
       assert.ok(r.inBackup);
+    },
+  },
+
+  {
+    name: 'cadence gym: hear it and place it, spot it, which one, fill and fix a line, switch it, straight or triplet, space, the ladder and the deck',
+    async run() {
+      const { sleep, until } = E2E;
+      const out = {};
+      const cell = (row, k) => document.querySelectorAll('#dgym .gg')[row].querySelector(`.gc[data-k="${k}"]`);
+      const g = (a) => document.querySelector(`#dgym [data-g="${a}"]`);
+      const msg = () => document.querySelector('#gmsg')?.textContent || '';
+      location.hash = '#/w'; await sleep(500);
+      out.skills = [...document.querySelectorAll('.wsk-h .grow b')].map((b) => b.textContent);
+      out.cadenceDrills = [...document.querySelectorAll('.wsk')[3].querySelectorAll('[data-a="wsd"] .row-t')].map((x) => x.textContent);
+      out.today = todayDrills().length;
+
+      // hear it, place it: round 1 right, round 2 with one wrong and one missing
+      runDrill(drill('hear'), { spec: { rounds: 2, seed: 11, rung: 1 } }); await sleep(300);
+      out.round = document.querySelector('#dprog').textContent;
+      out.checkOff = g('check').disabled;
+      let t = S.gymTask;
+      t.cad.bars.forEach((s, b) => s.forEach((k) => cell(b, k).click()));
+      g('check').click(); await sleep(150);
+      out.right = { ok: document.querySelectorAll('#dgym .gc.ok').length, hits: t.cad.bars.flat().length, msg: msg() };
+      g('both').click(); await sleep(150);
+      out.both = audio.state().kind;
+      g('slow').click();
+      out.slow = g('slow').getAttribute('aria-pressed');
+      g('next').click(); await sleep(150);
+      t = S.gymTask;
+      const s0 = t.cad.bars[0], wrong = [...Array(16).keys()].find((k) => !s0.includes(k));
+      s0.slice(1).forEach((k) => cell(0, k).click());
+      cell(0, wrong).click();
+      g('check').click(); await sleep(150);
+      out.marks = { bad: document.querySelectorAll('#dgym .gc.bad').length, miss: document.querySelectorAll('#dgym .gc.miss').length, msg: msg() };
+      g('next').click(); await sleep(400);
+      out.hearRes = { done: !!document.querySelector('.drl.done'), score: +document.querySelector('.res-ring b').textContent, notes: [...document.querySelectorAll('.res-notes li')].map((l) => l.textContent), bars: document.querySelectorAll('.res-bars').length };
+      out.deck = Object.keys(S.ws.deck).length;
+      out.ladder = S.ws.ladder.hear;
+      drillOpen.close(); await sleep(200);
+
+      // three clean rounds move you up a rung
+      runDrill(drill('hear'), { spec: { rounds: 3, seed: 5, rung: 0 } }); await sleep(200);
+      S.ws.ladder.hear = { rung: 0, clean: 0, low: 0 };
+      for (let i = 0; i < 3; i++) { t = S.gymTask; t.cad.bars.forEach((s, b) => s.forEach((k) => cell(b, k).click())); g('check').click(); await sleep(100); g('next').click(); await sleep(150); }
+      out.up = { rung: S.ws.ladder.hear.rung, note: [...document.querySelectorAll('.res-notes li')].map((l) => l.textContent).join(' | ') };
+      drillOpen.close(); await sleep(200);
+
+      // spot the difference: tap the step that changed
+      runDrill(drill('spot'), { spec: { rounds: 2, seed: 3, rung: 1 } }); await sleep(200);
+      t = S.gymTask;
+      out.spotPlays = (g('play').click(), audio.state().kind);
+      cell(0, t.v.at).click(); await sleep(100);
+      out.spot = msg();
+      g('next').click(); await sleep(150);
+      t = S.gymTask;
+      cell(0, [...Array(t.cad.n).keys()].find((k) => k !== t.v.at && k !== t.v.from)).click(); await sleep(100);
+      out.spotWrong = { msg: msg(), bad: document.querySelectorAll('#dgym .gc.bad').length };
+      drillOpen.close(); await sleep(200);
+
+      // which one was it
+      runDrill(drill('which'), { spec: { rounds: 1, seed: 9, rung: 2 } }); await sleep(200);
+      t = S.gymTask;
+      out.opts = document.querySelectorAll('#dgym .gym-opt').length;
+      document.querySelector(`#dgym [data-opt="${t.ch.answer}"]`).click(); await sleep(100);
+      out.which = { right: !!document.querySelector('#dgym .gym-opt.right'), msg: document.querySelector('#dgym .gym-msg').textContent };
+      drillOpen.close(); await sleep(200);
+
+      // fill the line: syllables in order, onto the drums
+      runDrill(drill('fill'), { spec: { rounds: 1, seed: 4, pat: 'p-boombap', bpm: 90 } }); await sleep(200);
+      t = S.gymTask;
+      const fit = FP.cadence.fit(t.stress, t.drums);
+      cell(0, fit[1]).click(); await sleep(50); // out of order: the first syllable goes first
+      out.fillFirst = (document.querySelectorAll('#dgym .gc.on').length === 1);
+      g('undo').click(); await sleep(50);
+      fit.forEach((k) => cell(0, k).click());
+      g('check').click(); await sleep(100);
+      out.fill = { msg: msg(), want: FP.gym.pocketPlaced(fit, t.stress, t.drums), score: +document.querySelector('.res-ring b')?.textContent || null };
+      g('next').click(); await sleep(300);
+      out.fillScore = +document.querySelector('.res-ring b').textContent;
+      drillOpen.close(); await sleep(200);
+
+      // fix the bar: pick a syllable, then its step
+      runDrill(drill('fix'), { spec: { rounds: 1, seed: 8, pat: 'p-boombap', bpm: 90, off: 2 } }); await sleep(200);
+      t = S.gymTask;
+      out.fixMoved = t.moved.length;
+      out.fixBefore = FP.gym.pocketPlaced(t.steps, t.stress, t.drums);
+      out.fixWant = FP.gym.pocketPlaced(t.good, t.stress, t.drums);
+      for (const i of t.moved) { cell(0, S.gymTask.steps[i]).click(); await sleep(30); cell(0, t.good[i]).click(); await sleep(30); }
+      g('check').click(); await sleep(100);
+      out.fix = msg();
+      drillOpen.close(); await sleep(200);
+
+      // make it switch: the same number of hits
+      runDrill(drill('switchgrid'), { spec: { rounds: 1, seed: 2, rung: 1 } }); await sleep(200);
+      t = S.gymTask;
+      const free = [...Array(16).keys()].filter((k) => !t.a.includes(k));
+      free.slice(0, t.a.length + 1).forEach((k) => cell(1, k).click());
+      out.switchCap = document.querySelectorAll('#dgym .gg')[1].querySelectorAll('.gc.on').length === t.a.length;
+      g('check').click(); await sleep(100);
+      out.switch = { mode: t.mode, msg: msg() };
+      drillOpen.close(); await sleep(200);
+
+      // straight or triplet: the grid first
+      runDrill(drill('feel'), { spec: { rounds: 1, seed: 6, rungs: [4] } }); await sleep(200);
+      t = S.gymTask;
+      out.feel0 = document.querySelectorAll('#dgym .gg').length;
+      document.querySelector('#dgym [data-gg="12"]').click(); await sleep(50);
+      out.feel = { n: document.querySelector('#dgym .gg').dataset.n };
+      t.cad.bars[0].forEach((k) => cell(0, k).click());
+      g('check').click(); await sleep(100);
+      out.feel.msg = msg();
+      drillOpen.close(); await sleep(200);
+
+      // count the space: the pickup cell before the bar
+      runDrill(drill('space'), { spec: { rounds: 1, seed: 1 } }); await sleep(200);
+      t = S.gymTask;
+      out.pk = !!document.querySelector('#dgym .gc.pk');
+      if (t.cad.pickup) document.querySelector('#dgym .gc.pk').click();
+      t.cad.bars[0].forEach((k) => cell(0, k).click());
+      g('check').click(); await sleep(100);
+      out.space = msg();
+      drillOpen.close(); await sleep(400);
+
+      // the deck on the Workshop page: due ones, practised
+      Object.values(S.ws.deck).forEach((e) => { e.due = dayKey(); });
+      rerender(); await sleep(300);
+      out.deckLine = document.querySelector('.gym-deck span')?.textContent;
+      document.querySelector('[data-a="gymdue"]').click(); await sleep(300);
+      out.due = { name: document.querySelector('.drl-tt b').textContent, rounds: document.querySelector('#dprog').textContent };
+      drillOpen.close(); await sleep(200);
+
+      // backups: the higher rung, the further box
+      const m = mergeWs({ ...wsNew(), ladder: { hear: { rung: 2 } }, deck: { a: { box: 1 } } }, { ladder: { hear: { rung: 4 }, read: { rung: 1 } }, deck: { a: { box: 3 }, b: { box: 0 } } });
+      out.merge = { ladder: m.ladder, deck: m.deck };
+      return out;
+    },
+    check(r, assert) {
+      assert.deepEqual(r.skills, ['Rhyme', 'Flow', 'Range', 'Cadence']);
+      assert.deepEqual(r.cadenceDrills, ['Hear it, place it', 'Read it, tap it', 'Spot the difference', 'Which one was it?', 'Fill the line', 'Fix the bar', 'Make it switch', 'Straight or triplet?', 'Count the space']);
+      assert.equal(r.today, 3);
+      assert.equal(r.round, 'Round 1 of 2');
+      assert.ok(r.checkOff, 'nothing to check before a step is placed');
+      assert.equal(r.right.ok, r.right.hits);
+      assert.equal(r.right.msg, 'Exactly it');
+      assert.equal(r.both, 'gym');
+      assert.equal(r.slow, 'true');
+      assert.deepEqual([r.marks.bad, r.marks.miss], [1, 1]);
+      assert.match(r.marks.msg, /right · 1 missed · 1 extra/);
+      assert.ok(r.hearRes.done);
+      assert.ok(r.hearRes.score > 50 && r.hearRes.score < 100, String(r.hearRes.score));
+      assert.match(r.hearRes.notes.join(' | '), /1 of 2 rounds clean/);
+      assert.match(r.hearRes.notes.join(' | '), /Slower was on/);
+      assert.equal(r.hearRes.bars, 0, 'no bar list for a grid drill');
+      assert.ok(r.deck >= 2, 'placed cadences join the deck');
+      assert.ok(r.ladder && r.ladder.rung >= 0);
+      assert.equal(r.up.rung, 1);
+      assert.match(r.up.note, /Up to 8ths/);
+      assert.equal(r.spotPlays, 'gym');
+      assert.match(r.spot, /^Yes — /);
+      assert.match(r.spotWrong.msg, /^No — /);
+      assert.equal(r.spotWrong.bad, 1);
+      assert.equal(r.opts, 3);
+      assert.ok(r.which.right);
+      assert.equal(r.which.msg, 'That’s the one');
+      assert.ok(r.fillFirst);
+      assert.equal(r.fill.msg, `${r.fill.want.on} of ${r.fill.want.of} stresses on the drums`);
+      assert.ok(r.fillScore >= 50);
+      assert.ok(r.fixMoved >= 1);
+      assert.ok(r.fixBefore.on < r.fixBefore.of);
+      assert.equal(r.fix, `${r.fixWant.on} of ${r.fixWant.of} stresses on the drums`);
+      assert.ok(r.fixWant.on > r.fixBefore.on);
+      assert.ok(r.switchCap, 'no more hits than bar 1');
+      assert.match(r.switch.msg, /% switched/);
+      assert.equal(r.feel0, 0, 'no grid until one is picked');
+      assert.equal(r.feel.n, '12');
+      assert.equal(r.feel.msg, 'Exactly it');
+      assert.ok(r.pk);
+      assert.equal(r.space, 'Exactly it');
+      assert.match(r.deckLine, /learned · \d+ due today · \d+ in your deck/);
+      assert.equal(r.due.name, 'Hear it, place it');
+      assert.match(r.due.rounds, /^Round 1 of \d$/);
+      assert.deepEqual(r.merge, { ladder: { hear: { rung: 4 }, read: { rung: 1 } }, deck: { a: { box: 3 }, b: { box: 0 } } });
+    },
+  },
+  {
+    name: 'cadence gym: read it and tap it in time, and learn a bar’s cadence from a song',
+    async run() {
+      const { sleep, until, songWith, barRow, menu } = E2E;
+      const out = {};
+      audio.setLatency(0);
+      runDrill(drill('read'), { spec: { rounds: 1, seed: 12, rung: 1, pat: 'p-boombap', bpm: 80 } }); await sleep(200);
+      const t = S.gymTask, c = t.cad;
+      out.padOff = document.querySelector('#gpad').disabled;
+      document.querySelector('#dgym [data-g="tstart"]').click();
+      await until(() => audio.timeline().log.some((e) => e.bar === 0 && e.step === 0), 4000);
+      const bar0 = audio.timeline().log.find((e) => e.bar === 0 && e.step === 0).t, barDur = 240 / 80;
+      await until(() => !document.querySelector('#gpad').disabled, 4000);
+      out.live = true;
+      // on time, give or take the timers: each hit a little after its step
+      for (const k of c.bars[0]) {
+        const at = bar0 + (k / c.n) * barDur + 0.012;
+        await sleep(Math.max(0, (at - audio.now()) * 1000));
+        document.querySelector('#gpad').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true }));
+      }
+      await until(() => document.querySelector('#dgym [data-g="next"]'), 6000);
+      out.msg = document.querySelector('#gmsg').textContent;
+      out.marks = document.querySelectorAll('#dgym .gc.ok, #dgym .gc.near, #dgym .gc.bad').length;
+      out.hits = c.bars[0].length;
+      document.querySelector('#dgym [data-g="next"]').click(); await sleep(300);
+      out.score = +document.querySelector('.res-ring b').textContent;
+      out.notes = [...document.querySelectorAll('.res-notes li')].map((l) => l.textContent).join(' | ');
+      drillOpen.close(); await sleep(200);
+      audio.setLatency(null);
+
+      // a bar of a song: its own cadence, as a drill
+      const f = await songWith('Gym song', [barRow('Late night pen tight'), barRow('')], 92);
+      E2E.bars()[0].querySelector('[data-a="bar-menu"]').click(); await sleep(300);
+      menu(/^Learn this bar’s cadence/).click(); await sleep(300);
+      const steps = f.sheet[0].cells.map((x, k) => (x.trim() ? k : -1)).filter((k) => k >= 0);
+      out.learn = { name: document.querySelector('.drl-tt b').textContent, steps: S.gymTask.cad.bars[0], want: steps, type: S.gymTask.type, prompt: document.querySelector('.drl-prompt').textContent };
+      drillOpen.close(); await sleep(200);
+      E2E.bars()[1].querySelector('[data-a="bar-menu"]').click(); await sleep(300);
+      out.emptyMenu = [...document.querySelectorAll('.sheet .menu-i')].some((x) => /Learn this bar/.test(x.textContent));
+      closeAllSheets(); await sleep(200);
+      return out;
+    },
+    check(r, assert) {
+      assert.ok(r.padOff, 'the pad waits for Start');
+      assert.ok(r.live);
+      assert.equal(r.marks, r.hits, 'every hit was heard');
+      assert.match(r.msg, /tight|close/);
+      assert.ok(r.score >= 60, `${r.score} — ${r.msg}`);
+      assert.match(r.notes, /tap|time/);
+      assert.equal(r.learn.name, 'Learn this cadence');
+      assert.deepEqual(r.learn.steps, r.learn.want);
+      assert.equal(r.learn.type, 'place');
+      assert.match(r.learn.prompt, /Gym song · bar 1/);
+      assert.ok(!r.emptyMenu, 'not on an empty bar');
     },
   },
 

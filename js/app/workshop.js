@@ -13,7 +13,7 @@ const SKILLS = [
 /** XP a skill needs for levels 1–10. */
 const LEVELS = [0, 30, 80, 150, 250, 380, 550, 760, 1000, 1300];
 
-const wsNew = () => ({ id: 'workshop', xp: {}, bonus: 0, best: {}, runs: {}, days: {}, shielded: {}, sessions: 0, pbs: 0, drills: 0, today: null });
+const wsNew = () => ({ id: 'workshop', xp: {}, bonus: 0, best: {}, runs: {}, days: {}, shielded: {}, sessions: 0, pbs: 0, drills: 0, today: null, ladder: {}, deck: {} });
 const saveWs = () => (S.ws.pending ? null : db.put('kv', S.ws)); // never over the saved one before it has loaded
 S.ws = S.ws || { ...wsNew(), pending: true }; // until the saved one loads
 const skill = (id) => SKILLS.find((s) => s.id === id);
@@ -266,13 +266,13 @@ const DRILLS = [
 const drill = (id) => DRILLS.find((d) => d.id === id);
 
 // =====================================================================
-// TODAY — three drills, one per skill, your weakest first. Picked once a day and kept.
+// TODAY — three drills from your three weakest skills, the weakest first. Picked once a day and kept.
 // =====================================================================
 function todayDrills() {
   const k = dayKey(), ws = S.ws;
   if (!ws.today || ws.today.day !== k) {
-    const order = [...SKILLS].sort((a, b) => skillXp(a.id) - skillXp(b.id));
-    ws.today = { day: k, ids: order.map((s) => pickBy(DRILLS.filter((d) => d.skill === s.id), `${k}:${s.id}`).id) };
+    const order = [...SKILLS].sort((a, b) => skillXp(a.id) - skillXp(b.id) || seedOf(`${k}:${a.id}`) - seedOf(`${k}:${b.id}`)).slice(0, 3);
+    ws.today = { day: k, ids: order.map((s) => pickBy(DRILLS.filter((d) => d.skill === s.id && !d.hidden), `${k}:${s.id}`).id) };
     saveWs();
   }
   return ws.today.ids.map(drill).filter(Boolean);
@@ -328,10 +328,12 @@ function runDrill(d, { session = false, spec: over = null, demo = null } = {}) {
     </div>
     <div class="drl-body" id="dbody">
       ${demo ? `<p class="drl-for">${icon('flow', 'sm')}For <b>${esc(demo.title)}</b></p>` : ''}
+      ${spec.from && d.kind === 'grid' && d.id !== 'learn' ? `<p class="drl-for">${icon('drum', 'sm')}${esc(spec.from)}</p>` : ''}
       <p class="drl-prompt">${d.prompt(spec)}</p>
+      ${d.kind === 'grid' ? '<div class="gym" id="dgym"></div>' : ''}
       ${d.beat ? `<button class="btn drl-beat" id="dbeat">${icon('play', 'sm')}Play the beat</button>` : ''}
-      <ol class="drl-lines" id="dlines"></ol>
-      <div class="drl-cur"><span class="fm-n" id="dn">1</span><input id="din" class="drl-in" autocomplete="off" autocapitalize="sentences" spellcheck="false" enterkeyhint="${d.kind === 'chain' ? 'enter' : 'next'}" placeholder="${d.kind === 'chain' ? 'Type a rhyme…' : 'Write bar 1…'}" aria-label="${d.kind === 'chain' ? 'A rhyme' : 'Your bar'}"></div>
+      <ol class="drl-lines" id="dlines"${d.kind === 'grid' ? ' hidden' : ''}></ol>
+      <div class="drl-cur"${d.kind === 'grid' ? ' hidden' : ''}><span class="fm-n" id="dn">1</span><input id="din" class="drl-in" autocomplete="off" autocapitalize="sentences" spellcheck="false" enterkeyhint="${d.kind === 'chain' ? 'enter' : 'next'}" placeholder="${d.kind === 'chain' ? 'Type a rhyme…' : 'Write bar 1…'}" aria-label="${d.kind === 'chain' ? 'A rhyme' : 'Your bar'}"></div>
       <p class="drl-hint" id="dhint"></p>
     </div>
     <div class="drl-foot"><span id="dprog"></span><button class="btn" id="dend">${d.kind === 'chain' ? 'Stop' : 'Finish'}</button></div>`;
@@ -340,7 +342,7 @@ function runDrill(d, { session = false, spec: over = null, demo = null } = {}) {
   const $d = (s) => el.querySelector(s);
   const inp = $d('#din'), list = $d('#dlines');
   const lines = [], found = [];
-  let timer = 0, endAt = 0, finished = false, beatOn = false;
+  let timer = 0, endAt = 0, finished = false, beatOn = false, gym = null;
 
   // exact sounds from the online dictionary for what's written here: the marks redo themselves when they come
   const lookup = () => {
@@ -352,6 +354,7 @@ function runDrill(d, { session = false, spec: over = null, demo = null } = {}) {
   window.addEventListener('fp:lexicon', onLex);
 
   function draw() {
+    if (d.kind === 'grid') return; // the gym draws its own rounds
     if (d.kind === 'chain') {
       list.className = 'drl-chips';
       list.innerHTML = found.map((x) => `<li class="drl-w ${x.m === 2 ? 'ok' : x.m === 1 ? 'part' : 'no'}">${esc(x.w)}</li>`).join('');
@@ -441,12 +444,13 @@ function runDrill(d, { session = false, spec: over = null, demo = null } = {}) {
   // ---------- the score ----------
   function finish() {
     if (finished) return;
-    if (d.kind === 'chain' ? !found.length : !lines.length) { close(); return; }
+    if (d.kind === 'grid' ? !gym.rounds() : d.kind === 'chain' ? !found.length : !lines.length) { close(); return; }
     finished = true;
     clearInterval(timer);
     if (beatOn) setBeat(false);
-    if (inp.value.trim() && d.kind !== 'chain' && lines.length < spec.bars) lines.push(inp.value.trim());
-    const res = d.kind === 'chain' ? d.score(found, spec) : d.score.call(d, lines, spec);
+    if (inp.value.trim() && d.kind === 'bars' && lines.length < spec.bars) lines.push(inp.value.trim());
+    if (gym) gym.stop();
+    const res = d.kind === 'grid' ? gym.result() : d.kind === 'chain' ? d.score(found, spec) : d.score.call(d, lines, spec);
     res.score = clamp(Math.round(res.score), 0, 100);
     if (d.kind === 'bars') countBars(lines.length); // bars you wrote: they're reps
     const a = award(d, res);
@@ -496,6 +500,7 @@ function runDrill(d, { session = false, spec: over = null, demo = null } = {}) {
     if (!drillOpen || drillOpen.el !== el) return;
     clearInterval(timer);
     if (beatOn) audio.stop();
+    if (gym) gym.stop();
     window.removeEventListener('fp:lexicon', onLex);
     S.searchWords = '';
     el.remove();
@@ -508,7 +513,10 @@ function runDrill(d, { session = false, spec: over = null, demo = null } = {}) {
   drillOpen = { el, close };
   draw();
   if (d.kind === 'chain') { $d('#dprog').textContent = `0 / ${spec.goal}`; $d('#dclk').textContent = clock(spec.secs); }
-  setTimeout(() => inp.focus(), 60);
+  if (d.kind === 'grid') {
+    $d('#dend').disabled = true;
+    gym = gymMount(d, $d('#dgym'), spec, { progress: (t) => { $d('#dprog').textContent = t; }, canFinish: (on) => { $d('#dend').disabled = !on; }, finish });
+  } else setTimeout(() => inp.focus(), 60);
 }
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && drillOpen && !openSheets.length) drillOpen.close(); });
 window.addEventListener('hashchange', () => { if (drillOpen) drillOpen.close(false); });
@@ -534,10 +542,12 @@ function Workshop() {
       <div class="wsk-h"><span class="row-ic accent">${icon(s.icon)}</span><div class="grow"><b>${esc(s.name)}</b><span>${esc(s.blurb)}</span></div><span class="wsk-l">Lv <b>${lp.level}</b></span></div>
       <span class="reps-bar"><i style="width:${lp.need ? pct(lp.have / lp.need) : 100}%"></i></span>
       <span class="wsk-x">${lp.need ? `${lp.have} / ${lp.need} XP to level ${lp.level + 1}` : 'Top level'}</span>
-      <ul class="list">${DRILLS.filter((d) => d.skill === s.id).map((d) => drillRow(d, false)).join('')}</ul>
+      ${s.id === 'cadence' ? gymDeckHTML() : ''}
+      <ul class="list">${DRILLS.filter((d) => d.skill === s.id && !d.hidden).map((d) => drillRow(d, false)).join('')}</ul>
     </div>`; }).join('')}
-    <p class="src">Drills are scored on this device, from the syllables, stresses and rhyme sounds of what you write. Bars you write here count toward your rule of 100.</p>
+    <p class="src">Drills are scored on this device, from the syllables, stresses and rhyme sounds of what you write, and where you put and tap the hits of a cadence. Bars you write here count toward your rule of 100.</p>
   </div>`;
+  VA.gymdue = gymDue;
   VA.wsgo = () => { const left = todayDrills().filter((x) => !doneToday().includes(x.id)); if (left[0]) runDrill(left[0], { session: true }); };
   VA.wsd = (el) => { const d = drill(el.dataset.id); if (d) runDrill(d, { session: todayDrills().includes(d) }); };
   VA.wsdemo = (el) => { const x = demoDrillSpecs().find((y) => y.d.id === el.dataset.id); if (x) runDrill(x.d, { spec: x.spec, demo: x.f }); };
@@ -589,5 +599,10 @@ function mergeWs(a, b) {
   m.days = { ...(b.days || {}), ...a.days };
   m.shielded = { ...(b.shielded || {}), ...a.shielded }; // days covered by streak shields (from before they were retired)
   for (const k of ['bonus', 'sessions', 'pbs', 'drills']) m[k] = Math.max(a[k] || 0, b[k] || 0);
+  // the cadence ladder: the higher rung; the deck: each cadence at the box it got furthest in
+  m.ladder = { ...(a.ladder || {}) };
+  for (const [k, v] of Object.entries(b.ladder || {})) if (!m.ladder[k] || v.rung > m.ladder[k].rung) m.ladder[k] = v;
+  m.deck = { ...(a.deck || {}) };
+  for (const [k, v] of Object.entries(b.deck || {})) if (!m.deck[k] || v.box > m.deck[k].box) m.deck[k] = v;
   return m;
 }

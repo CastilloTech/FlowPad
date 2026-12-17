@@ -1269,6 +1269,7 @@ function Editor(id) {
       items: [
         ...(!row.cells.some((c) => c.trim()) && S.bars.length ? [{ label: 'Fill this bar…', icon: 'sparkle', hint: 'The banked bars that fit here: the rhyme, the length, the beat, your brief', onClick: () => fillSheet(r) }] : []),
         { label: 'Rhythm…', icon: 'flow', hint: 'Cadences, triplets, mumble or tap one in', onClick: () => rhythmSheet(r) },
+        ...(row.cells.filter((c) => c.trim()).length >= 2 ? [{ label: 'Learn this bar’s cadence', icon: 'drum', hint: 'A Workshop drill on its rhythm: hear it, spot it, tap it', onClick: () => learnCadence(f, r) }] : []),
         ...(row.cells.some((c) => c.trim()) ? [{ label: 'Punch in from here…', icon: 'mic', hint: 'Re-record just these bars — the song’s take keeps the rest', onClick: () => punchSheet(r) }] : []),
         { label: 'Insert bar above', icon: 'plus', onClick: () => { if (cur && cur.r >= r) cur.r++; insertBar(r); activate(r, 0); } },
         { label: 'Insert bar below', icon: 'plus', onClick: () => { if (cur && cur.r > r) cur.r++; insertBar(r + 1); activate(r + 1, 0); } },

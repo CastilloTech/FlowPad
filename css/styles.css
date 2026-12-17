@@ -1414,3 +1414,51 @@ body.drl-on { overflow: hidden; }
 .lv { display: flex; justify-content: center; margin: 0 0 10px; }
 .lv canvas { width: min(56vw, 240px); aspect-ratio: 9 / 16; height: auto; border-radius: 12px; background: #0d0d10; }
 .chip.br.pinned { box-shadow: inset 0 0 0 1.5px var(--accent), inset 0 -3px 0 var(--accent); }
+
+/* ---------- the cadence gym: grids you tap ---------- */
+.gym { margin: 0 0 12px; }
+.gym-h { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 10px; font-size: 14px; }
+.gym-h span { color: var(--muted); font-size: 13px; }
+.gym-play { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
+.gym-play .seg { margin-left: auto; }
+.gym .seg.wide { margin-bottom: 12px; }
+.gym .seg button.right { box-shadow: inset 0 0 0 2px var(--accent); }
+.gym-lbl { margin: 4px 0 6px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.gym-ask { color: var(--muted); }
+.gg { display: flex; gap: 6px; margin-bottom: 10px; }
+.gpk { display: flex; align-items: flex-start; }
+.gcells { flex: 1; display: grid; grid-template-columns: repeat(var(--n), 1fr); gap: 4px; }
+.gg[data-n="24"] .gcells { gap: 3px; }
+.gc { position: relative; min-width: 0; height: 40px; border-radius: 8px; background: var(--surface-2); color: var(--text); font-size: 11px; overflow: hidden; transition: background 0.1s; }
+.gg[data-n="24"] .gc { height: 34px; border-radius: 6px; }
+.gc.b { background: var(--surface-3); }
+.gc.on { background: var(--accent); color: var(--accent-ink); }
+.gc.s1 span { font-weight: 800; }
+.gc.t { height: 52px; }
+.gc span { display: block; padding: 0 1px; line-height: 1.1; overflow-wrap: anywhere; }
+.gc.sel { box-shadow: 0 0 0 2px var(--warm); }
+.gc .gd { position: absolute; left: 50%; bottom: 3px; width: 5px; height: 5px; margin-left: -2.5px; border-radius: 50%; background: var(--muted); }
+.gc .gd.s { border-radius: 1px; background: var(--warm); }
+.gc.pk { width: 40px; height: 40px; }
+.gc.pk small { font-size: 10px; }
+.gc.ok { background: var(--accent); color: var(--accent-ink); box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent-ink) 40%, transparent); }
+.gc.bad { background: var(--danger); color: #fff; }
+.gc.near { background: var(--warm); color: var(--accent-ink); }
+.gc.miss { background: transparent; box-shadow: inset 0 0 0 2px var(--accent); }
+.gg.read .gc { cursor: default; }
+.gym-ch { display: grid; gap: 8px; margin-bottom: 12px; }
+.gym-opt { display: block; width: 100%; padding: 8px 8px 0; border-radius: 12px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); }
+.gym-opt .gc { height: 26px; }
+.gym-opt.right { box-shadow: inset 0 0 0 2px var(--accent); }
+.gym-opt.wrong { box-shadow: inset 0 0 0 2px var(--danger); }
+.gym-line { margin: 0 0 12px; font-size: 18px; line-height: 1.6; }
+.gym-line span { color: var(--muted); }
+.gym-line span.s1 { color: var(--text); font-weight: 700; }
+.gym-line span.nx { color: var(--accent); text-decoration: underline; text-underline-offset: 4px; }
+.gym-pad { width: 100%; margin: 4px 0 12px; }
+.gym-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 44px; }
+.gym-msg { color: var(--muted); font-size: 14px; }
+.gym-deck { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin: 8px 0; font-size: 13px; color: var(--muted); }
+.gym-deck b { color: var(--text); }
+span.gc { display: block; }
+.gc.pk.on, .gc.pk.ok { color: var(--accent-ink); }
