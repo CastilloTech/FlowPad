@@ -1068,7 +1068,7 @@ function editorAudio(ed) {
       const level = Number.isFinite(m.lufs) ? `${m.lufs.toFixed(1)} LUFS · peak ${m.peakDb.toFixed(1)} dB` : 'Silent';
       if (Number.isFinite(m.lufs) && m.lufs < target - 0.6) m.report.short = true; // stopped short: louder would only crush it
       busy.close();
-      finishMark(f, 'exported');
+      finishMark(f, 'mixed');
       const lines = FP.kit.lyricLines(src.lyrics());
       // a fresh tap to share or save — the mixing took long enough that the browser wants one
       const ab = abPlayer(mixBuf, beatBuf, voice, m.lufs, m.rawLufs);
@@ -1082,9 +1082,9 @@ function editorAudio(ed) {
           ${lines.length && lyricVideo.supported() ? `<button class="btn block" data-a="mvid">${icon('play', 'sm')}Make a lyric video</button><p class="src">The mix with your words lighting up as they’re rapped — made on this device, in real time.</p>` : ''}`,
         actions: {
           abplay: (b) => { const on = ab.toggle(); b.classList.toggle('on', on); b.innerHTML = icon(on ? 'stop' : 'play'); },
-          mshare: () => { sh.close(); navigator.share({ files: [file], title: name }).catch(() => {}); doneNudge(); },
-          msave: () => { sh.close(); download(name, blob); doneNudge(); },
-          mvid: () => { sh.close(); lyricVideo({ buffer: mixBuf, lines, title: f.title, sub: [src.song ? '' : src.takeName, `${Math.round(f.bpm)} BPM`].filter(Boolean).join(' · '), bpm: f.bpm, name: name.replace(/\.wav$/, ''), onDone: doneNudge }); },
+          mshare: () => { sh.close(); navigator.share({ files: [file], title: name }).catch(() => {}); exported(); },
+          msave: () => { sh.close(); download(name, blob); exported(); },
+          mvid: () => { sh.close(); lyricVideo({ buffer: mixBuf, lines, title: f.title, sub: [src.song ? '' : src.takeName, `${Math.round(f.bpm)} BPM`].filter(Boolean).join(' · '), bpm: f.bpm, name: name.replace(/\.wav$/, ''), onDone: exported }); },
         },
       });
       $('#absel', sh.el).addEventListener('click', (e) => {
@@ -1650,10 +1650,18 @@ function editorAudio(ed) {
     audio.play({ ...cfg, countIn });
     showSel();
   }
-  /** After an export: a demo with every other step done is one tap from Done. */
-  function doneNudge() {
-    const next = finishNext(f);
-    if (next && next.id === 'done') setTimeout(() => toast('Every step done — mark it Done?', { label: 'Done', fn: async () => { f.status = 'done'; await saveNow('files', f); toast(`“${f.title}” is done`); } }), 400);
+  /** The mix is out (downloaded, shared, in a video): exported — and, with every section written, done. */
+  function exported() {
+    const was = statusOf(f);
+    finishMark(f, 'exported');
+    if (was !== 'done' && statusOf(f) === 'done') {
+      buzz([20, 50, 20, 50, 40]);
+      if (S.settings.sounds) audio.ui('bar');
+      setTimeout(() => toast(`“${f.title}” is done ✓ · ${weekDone().length} of ${WEEK_GOAL} this week`), 400);
+    } else if (was !== 'done') {
+      const n = stageNext(f);
+      if (n) setTimeout(() => toast(`Exported · next: ${n.label}`), 400);
+    }
   }
   /**
    * Record one section: a bar of clicks, then just its bars over the beat; the recording stops at
@@ -1824,5 +1832,5 @@ function editorAudio(ed) {
     syncTransport(true);
   };
 
-  return { PBeat, PTakes, syncTransport, updateTransportUI, stopPlayer, finishRec, loadTrack, hearBar, tapCadence, hitsFor, sayTake, rehearse, recordSection };
+  return { PBeat, PTakes, syncTransport, updateTransportUI, stopPlayer, finishRec, loadTrack, hearBar, tapCadence, hitsFor, sayTake, rehearse, recordSection, compSheet };
 }

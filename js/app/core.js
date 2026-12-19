@@ -57,7 +57,6 @@ const S = {
   flows: [], // saved bar rhythms (kv 'flows')
   bars: [], // the bar bank (store 'bars')
   reps: { id: 'reps', days: {}, start: null }, // bars written per day, for the rule of 100 (kv 'reps')
-  ws: null, // the Workshop: XP, levels, bests (kv 'workshop')
   jump: null, // { id, r }: open that song at that line (from search)
 };
 
@@ -453,7 +452,6 @@ function route(keepScroll) {
   if (k === 'p') Project(id);
   else if (k === 'f') Folder(id);
   else if (k === 'b') BarBank();
-  else if (k === 'w') Workshop();
   else if (k === 'beats') Beats();
   else if (k === 'e') Editor(id);
   else Home();
@@ -488,7 +486,7 @@ function snippet(f, q) {
   return (start ? '…' : '') + esc(line.slice(start, i)) + `<mark>${esc(line.slice(i, i + q.length))}</mark>` + esc(line.slice(i + q.length, i + q.length + 40));
 }
 function fileRow(f, { path = false, q = '' } = {}) {
-  const prog = f.demo && statusOf(f) !== 'done' ? `${demoProgress(f)} · ` : ''; // a demo: how far along
+  const prog = !isFreewrite(f) && statusOf(f) !== 'done' ? `${demoProgress(f)} · ` : ''; // how far along, and what's next
   const sub = q ? snippet(f, q) : esc(prog + (path ? `${pathOf(f)} · ${ago(f.updated)}` : `${firstLine(f) || 'Empty'} · ${ago(f.updated)}`));
   return `<li class="row" data-go="#/e/${f.id}"><span class="row-ic accent">${icon('file')}</span><div class="row-main"><div class="row-t">${esc(f.title)} ${statusPill(f)}</div><div class="row-s">${sub}</div></div><button class="icon-btn" data-a="more-file" data-id="${f.id}" aria-label="Options for ${esc(f.title)}">${icon('more')}</button></li>`;
 }
@@ -556,7 +554,7 @@ function projectMenu(p) {
     items: [
       { label: 'Rename', icon: 'edit', onClick: async () => { const v = await ask({ title: 'Rename project', value: p.name }); if (v) { p.name = v; await saveNow('projects', p); rerender(); } } },
       { label: 'New folder', icon: 'folder', onClick: () => newFolder(p.id) },
-      { label: 'New song', icon: 'file', onClick: () => newFile(p.id) },
+      { label: 'New song', icon: 'file', onClick: () => demoSetup({ pid: p.id }) },
       {
         label: 'Delete project', icon: 'trash', danger: true,
         onClick: async () => {
@@ -576,7 +574,7 @@ function folderMenu(fo) {
     title: fo.name,
     items: [
       { label: 'Rename', icon: 'edit', onClick: async () => { const v = await ask({ title: 'Rename folder', value: fo.name }); if (v) { fo.name = v; await saveNow('folders', fo); rerender(); } } },
-      { label: 'New song here', icon: 'file', onClick: () => newFile(fo.projectId, fo.id) },
+      { label: 'New song here', icon: 'file', onClick: () => demoSetup({ pid: fo.projectId, fid: fo.id }) },
       {
         label: 'Delete folder', icon: 'trash', danger: true,
         onClick: async () => {
@@ -596,7 +594,8 @@ function fileMenu(f, inEditor) {
   sheet({
     title: f.title,
     items: [
-      { label: 'Finish checklist', icon: 'flow', hint: (() => { const n = finishNext(f); return n ? `Next: ${n.short}` : 'Every step done'; })(), onClick: () => finishSheet(f) },
+      ...(isFreewrite(f) ? [] : [{ label: 'Steps', icon: 'flow', hint: (() => { const n = stageNext(f); return n ? `Next: ${n.label} · ${songLength(f)}` : `Every step done · ${songLength(f)}`; })(), onClick: () => finishSheet(f) }]),
+      ...(isFreewrite(f) || statusOf(f) === 'done' ? [] : inWeek(f) ? [{ label: 'Park it', icon: 'pause', hint: 'Out of this week — it stays in Recent', onClick: () => { weekPark(f); toast(`“${f.title}” parked`); if (!S.cur) rerender(); } }] : [{ label: 'Back into this week', icon: 'play', hint: 'One of your two songs on the go', onClick: () => weekBack(f) }]),
       { label: 'Song brief', icon: 'pen', hint: briefLine(f) || 'What it’s about, its mood, the hook, key words', onClick: () => briefSheet(f, () => { if (inEditor && E && E.briefChanged) E.briefChanged(); }) },
       ...(inEditor && E ? [{ label: 'Rehearse the song', icon: 'loop', hint: 'Loop it over the beat, words lit as you go', onClick: () => E.rehearse() }] : []),
       { label: 'Share & export…', icon: 'share', hint: 'Copy, PDF, .txt', onClick: () => shareMenu(f) },
@@ -741,7 +740,7 @@ async function protectStorage() {
     persisted = (await navigator.storage.persisted()) || (await navigator.storage.persist());
   } catch (e) { /* not supported */ }
 }
-const backupData = () => ({ app: 'FlowPad', version: 1, exported: new Date().toISOString(), projects: S.projects, folders: S.folders, files: S.files, patterns: S.patterns, bars: S.bars, reps: S.reps, workshop: S.ws });
+const backupData = () => ({ app: 'FlowPad', version: 1, exported: new Date().toISOString(), projects: S.projects, folders: S.folders, files: S.files, patterns: S.patterns, bars: S.bars, reps: S.reps });
 const backupDay = () => new Date().toISOString().slice(0, 10);
 function backedUp() {
   S.settings.lastBackup = Date.now();
@@ -814,7 +813,6 @@ async function restoreBackup(fl) {
     const start = [S.reps.start, data.reps.start].filter(Boolean).sort()[0] || null;
     await db.put('kv', { id: 'reps', days, start });
   }
-  if (data.workshop && data.workshop.xp) await db.put('kv', mergeWs(S.ws || wsNew(), data.workshop)); // XP and bests: the better of each
   if (files) {
     for (const [store, list] of [['beats', data.beats], ['recordings', data.recordings]]) {
       for (const m of list || []) {

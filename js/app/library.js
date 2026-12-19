@@ -29,8 +29,7 @@ function Home() {
       ${recent.length ? `<div class="sec-h">Recent<span class="grow"></span><span class="stf" id="stf">${STATUSES.map(([k, l]) => `<button class="chip sm${S.homeStatus === k ? ' on' : ''}" data-st="${k}" aria-pressed="${S.homeStatus === k}">${l}</button>`).join('')}</span></div><ul class="list" id="songl"></ul>` : ''}
       <div class="sec-h">Your writing</div>
       ${writingRows()}
-      <div class="sec-h">Projects <span class="count">${projects.length || ''}</span></div>
-      ${projects.length ? `<ul class="list">${projects.map(projRow).join('')}</ul>` : empty('project', 'Nothing here yet', 'Start a song right away, or a project to keep an album together.', [['New song', 'qsong', true], ['New project', 'qproj']])}
+      ${projects.length ? `<button class="sec-h sec-fold" id="projt" aria-expanded="${!!S.settings.projOpen}">Projects <span class="count">${projects.length}</span><span class="grow"></span>${icon(S.settings.projOpen ? 'minus' : 'plus', 'sm')}</button><ul class="list" id="projl"${S.settings.projOpen ? '' : ' hidden'}>${projects.map(projRow).join('')}</ul>` : recent.length ? '' : empty('project', 'Nothing here yet', 'Start a song: a beat, a shape, and the next step always one tap away.', [['New song', 'qsong', true], ['New project', 'qproj']])}
     </div>
   </div>
   <button class="fab" data-a="add" aria-label="New">${icon('plus')}</button>`;
@@ -52,7 +51,9 @@ function Home() {
   });
   showSongs();
 
-  VA.qsong = quickFile;
+  // projects: folded away at the bottom, open if you left them open
+  if ($('#projt')) $('#projt').addEventListener('click', () => { S.settings.projOpen = !S.settings.projOpen; saveSettings(); rerender(true); });
+  VA.qsong = () => demoSetup();
   VA.qproj = newProject;
   VA.backup = () => backupSheet(rerender);
   VA.snooze = () => { S.settings.backupSnooze = Date.now() + 3 * 864e5; saveSettings(); rerender(); };
@@ -61,8 +62,7 @@ function Home() {
   VA.add = () => sheet({
     title: 'Create',
     items: [
-      { label: 'New song', icon: 'file', hint: 'Start writing now', onClick: quickFile },
-      { label: 'Demo song', icon: 'flow', hint: 'A beat and a shape — verses and hooks, filled from your bar bank', onClick: demoSetup },
+      { label: 'New song', icon: 'file', hint: 'A beat and a shape — the sections laid out, hook first', onClick: () => demoSetup() },
       { label: 'Freewrite', icon: 'pen', hint: 'Write over the beat without stopping · saved in Freewrites', onClick: freewriteSetup },
       { label: 'New project', icon: 'project', hint: 'Album, mixtape, EP', onClick: newProject },
     ],
@@ -88,12 +88,12 @@ function Project(id) {
     ${!fos.length && !fis.length ? empty('project', 'Empty project', 'Start a song, or add folders for verses, hooks or tracks.', [['New song', 'pnew', true], ['New folder', 'pfold']]) : ''}
   </div>
   <button class="fab" data-a="add" aria-label="Add">${icon('plus')}</button>`;
-  VA.pnew = () => newFile(p.id);
+  VA.pnew = () => demoSetup({ pid: p.id });
   VA.pfold = () => newFolder(p.id);
   VA.add = () => sheet({
     title: `Add to ${p.name}`,
     items: [
-      { label: 'New song', icon: 'file', onClick: () => newFile(p.id) },
+      { label: 'New song', icon: 'file', onClick: () => demoSetup({ pid: p.id }) },
       { label: 'New folder', icon: 'folder', onClick: () => newFolder(p.id) },
     ],
   });
@@ -205,9 +205,10 @@ function openSettings() {
       <label class="set-row"><div><div class="lbl">High contrast</div><div class="sub">Brighter text and clearer edges, for writing in sunlight</div></div><input type="checkbox" class="switch" id="hc" ${S.settings.contrast ? 'checked' : ''}></label>
       <label class="set-row"><div><div class="lbl">Online dictionary</div><div class="sub">Exact syllables, stresses and rhymes. Off keeps everything on this device.</div></div><input type="checkbox" class="switch" id="onl" ${S.settings.online ? 'checked' : ''}></label>
       <div class="set-sec">Writing</div>
+      <div class="set-row col"><div><div class="lbl">New songs</div><div class="sub" id="shps">${esc(demoShape(defaultShape()).parts.map(([n, k]) => `${n} ${k}`).join(' · ') || 'No sections')}</div></div><div class="chips" id="shp">${DEMO_SHAPES.map((s) => `<button class="chip sm${defaultShape() === s.id ? ' on' : ''}" data-v="${s.id}" aria-pressed="${defaultShape() === s.id}">${esc(s.name)}</button>`).join('')}</div></div>
       <div class="set-row"><div><div class="lbl">Typing</div><div class="sub">On the step, or in a bar above the keyboard</div></div><div class="seg" id="tbar">${[['auto', 'Auto'], ['step', 'Step'], ['bar', 'Bar']].map(([k, l]) => `<button data-v="${k}" class="${(S.settings.typeBar == null ? 'auto' : S.settings.typeBar ? 'bar' : 'step') === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
       <div class="set-row"><div><div class="lbl">Step size</div><div class="sub">Or pinch the grid</div></div><div class="seg" id="zm">${[[0.85, 'S'], [1, 'M'], [1.3, 'L']].map(([z, l]) => `<button data-z="${z}" class="${Math.abs((S.settings.zoom || 1) - z) < 0.01 ? 'on' : ''}" aria-label="Step size ${l}">${l}</button>`).join('')}</div></div>
-      <button class="menu-i" id="reps">${icon('sparkle')}<span>Rule of 100</span><small id="repsv">${S.settings.repsHidden ? 'Hidden from home' : `${S.settings.repTarget || 100} bars a day`}</small></button>
+      <button class="menu-i" id="reps">${icon('sparkle')}<span>Rule of 100</span><small id="repsv">${!S.settings.repsOnHome ? 'Off the home screen' : `${S.settings.repTarget || 100} bars a day`}</small></button>
       <button class="menu-i" id="retips">${icon('sparkle')}<span>Show tips again</span><small>Each shows once, when it’s useful</small></button>
       <div class="set-sec">Sound &amp; timing</div>
       <button class="menu-i" id="cal">${icon('metro')}<span>Headphone delay</span><small id="calv">${S.settings.latencyMs != null ? `${S.settings.latencyMs} ms · measured` : 'Automatic · measure it'}</small></button>
@@ -224,8 +225,16 @@ function openSettings() {
       <a class="menu-i" href="https://github.com/CastilloTech/FlowPad/issues/new" target="_blank" rel="noopener">${icon('pen')}<span>Send feedback</span><small>GitHub</small></a>`,
   });
   const el = sh.el;
-  $('#reps', el).addEventListener('click', () => repsSheet(() => { $('#repsv', el).textContent = S.settings.repsHidden ? 'Hidden from home' : `${repTarget()} bars a day`; }));
+  $('#reps', el).addEventListener('click', () => repsSheet(() => { $('#repsv', el).textContent = !S.settings.repsOnHome ? 'Off the home screen' : `${repTarget()} bars a day`; }));
   $('#bana', el).addEventListener('click', () => beatReport());
+  $('#shp', el).addEventListener('click', (e) => {
+    const b = e.target.closest('[data-v]');
+    if (!b) return;
+    S.settings.songShape = b.dataset.v;
+    saveSettings();
+    $$('#shp button', el).forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', String(x === b)); });
+    $('#shps', el).textContent = demoShape(b.dataset.v).parts.map(([n, k]) => `${n} ${k}`).join(' · ') || 'No sections';
+  });
   $('#cal', el).addEventListener('click', () => calibrate(() => { $('#calv', el).textContent = S.settings.latencyMs != null ? `${S.settings.latencyMs} ms · measured` : 'Automatic · measure it'; }));
   $('#thm', el).addEventListener('click', (e) => {
     const b = e.target.closest('[data-t]');

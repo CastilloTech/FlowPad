@@ -35,7 +35,7 @@ function countBars(n) {
 function streak() {
   const t = repTarget();
   let k = dayKey(), n = 0;
-  const met = (d) => barsOn(d) >= t || !!(S.ws && S.ws.shielded && S.ws.shielded[d]); // a day a streak shield covered (they're retired; the days they saved stay saved)
+  const met = (d) => barsOn(d) >= t;
   if (!met(k)) k = addDays(k, -1);
   while (met(k)) { n++; k = addDays(k, -1); }
   return n;
@@ -50,11 +50,11 @@ function repRun() {
 }
 
 function repsCard() {
-  if (S.settings.repsHidden) return '';
+  if (!S.settings.repsOnHome) return ''; // off the home screen unless you turn it on: songs are the goal, bars the means
   const t = repTarget(), n = barsToday(), st = streak(), { start, today, day, hit, done } = repRun();
   const cells = range(100).map((i) => {
     const k = addDays(start, i), m = barsOn(k);
-    const c = k > today ? 'fut' : m >= t || (S.ws && S.ws.shielded[k]) ? 'met' : m > 0 ? 'part' : k === today ? '' : 'miss';
+    const c = k > today ? 'fut' : m >= t ? 'met' : m > 0 ? 'part' : k === today ? '' : 'miss';
     return `<i class="${c}${k === today ? ' now' : ''}"></i>`;
   }).join('');
   return `<div class="reps" data-a="reps" role="button" tabindex="0" aria-label="Rule of 100: ${n} of ${t} bars today. Day ${Math.min(day, 100)} of 100.">
@@ -74,7 +74,7 @@ function repsSheet(after) {
     html: `<p class="msg">Alex Hormozi’s rule of 100: do the work 100 times a day for 100 days before you decide whether it’s working. Volume first — getting good comes from the reps.</p>
       <p class="msg">Here a rep is a bar. Every bar you write counts once, in a song or a freewrite. Copies, harvests and bars from the bank don’t count again.</p>
       <div class="set-row"><div class="lbl">Bars a day</div><div class="seg" id="rt">${[25, 50, 100, 200].map((v) => `<button data-v="${v}" class="${repTarget() === v ? 'on' : ''}">${v}</button>`).join('')}</div></div>
-      <label class="set-row"><div><div class="lbl">On the home screen</div><div class="sub">Today’s bars and your 100 days</div></div><input type="checkbox" class="switch" id="rshow" ${S.settings.repsHidden ? '' : 'checked'}></label>
+      <label class="set-row"><div><div class="lbl">On the home screen</div><div class="sub">Today’s bars and your 100 days</div></div><input type="checkbox" class="switch" id="rshow" ${S.settings.repsOnHome ? 'checked' : ''}></label>
       <p class="src">${done ? '100 days done' : `Day ${day} of 100`} · ${plural(hit, 'day')} at the target · ${barsTotal().toLocaleString()} bars total · best day ${best}</p>
       <div class="sheet-actions"><button class="btn" data-a="rweek">${icon('sparkle', 'sm')}This week</button><button class="btn" data-a="rnew">Start a new 100 days</button></div>`,
     actions: {
@@ -96,7 +96,7 @@ function repsSheet(after) {
     $$('#rt button', sh.el).forEach((x) => x.classList.toggle('on', x === b));
     if (after) after();
   });
-  $('#rshow', sh.el).addEventListener('change', (e) => { S.settings.repsHidden = !e.target.checked; saveSettings(); if (after) after(); });
+  $('#rshow', sh.el).addEventListener('change', (e) => { S.settings.repsOnHome = e.target.checked; saveSettings(); if (after) after(); });
 }
 /** The home screen's card, redrawn where it is (a full redraw would close the sheet you're in). */
 function refreshRepsCard() {
@@ -744,7 +744,6 @@ function writingRows() {
   const p = fwProject(), fws = p ? S.files.filter((f) => f.projectId === p.id) : [];
   const lastFw = fws.reduce((a, f) => Math.max(a, f.created || 0), 0);
   return `<ul class="list">
-    ${workshopRow()}
     <li class="row" data-a="fwopen"><span class="row-ic accent">${icon('pen')}</span><div class="row-main"><div class="row-t">${esc(p ? p.name : 'Freewrites')}</div><div class="row-s">${fws.length ? `${plural(fws.length, 'freewrite')} · last ${ago(lastFw)}` : 'Write without stopping over a beat'}</div></div></li>
     <li class="row" data-go="#/beats"><span class="row-ic">${icon('drum')}</span><div class="row-main"><div class="row-t">Beats</div><div class="row-s">${S.beatN ? `${plural(S.beatN, 'beat')} · tempo, key, drums and sections read` : 'Your beat library — tempo, key and drums read for you'}</div></div></li>
     <li class="row" data-go="#/b"><span class="row-ic">${icon('bank')}</span><div class="row-main"><div class="row-t">Bar bank</div><div class="row-s">${S.bars.length ? `${plural(S.bars.length, 'bar')} saved` : 'Bars you move out of songs, kept for later'}</div></div></li>
@@ -907,29 +906,24 @@ function contCard() {
   return `<button class="cont" data-a="cont" aria-label="Continue ${esc(f.title)}"><span class="cont-ic">${icon('play')}</span><span class="cont-m"><b>Continue</b><span>${esc(f.title)}${n ? ` · bar ${n}` : ''}</span></span></button>${contNext(f)}`;
 }
 /**
- * Today: one card — back into your song, what it needs next (one tap to write it), and the rule of
- * 100 (its 100-day grid is a tap away). On a first visit, with nothing to continue, the rule of 100 alone.
+ * Today: this week's two songs, each with its next step; Continue, when the last song you had open
+ * isn't one of them (or was a freewrite); and the rule of 100, if it's on the home screen.
  */
 function todayCard() {
-  const c = contCard(), r = repsCard();
-  return c ? `<section class="today" aria-label="Today">${c}${r}</section>` : r;
+  const l = S.settings.lastSong, lf = l && file(l.id);
+  const c = lf && !(inWeek(lf) && statusOf(lf) !== 'done') ? contCard() : '', r = repsCard();
+  return weekCard() + (c || r ? `<section class="today" aria-label="Today">${c}${r}</section>` : '');
 }
-/** Under Continue, the next thing the song needs: a section to write (from the bank or in Flow), or a finishing step. */
+/** Under Continue, the song's next step, one tap away (a section to write: from the bank too). */
 function contNext(f) {
   if (isFreewrite(f) || statusOf(f) === 'done') return '';
-  const s = nextSection(f);
-  if (s) {
-    return `<div class="cont-next"><span class="grow"><b>${esc(s.name)}</b> · ${plural(s.empty, 'bar')} to write</span>
-      ${S.bars.length ? `<button class="btn sm" data-a="cfill" data-id="${f.id}" data-at="${s.at}">${icon('bank', 'sm')}Fill from bank</button>` : ''}
-      <button class="btn sm primary" data-a="cflow" data-id="${f.id}" data-at="${s.at}" data-n="${s.empty}">${icon('pen', 'sm')}Write ${esc(s.name)}</button></div>`;
-  }
-  if (!f.demo) return '';
-  const st = finishNext(f);
-  return st ? `<div class="cont-next"><span class="grow">Next: <b>${esc(st.label)}</b></span><button class="btn sm" data-a="finish" data-id="${f.id}">${icon('flow', 'sm')}Checklist</button></div>` : '';
+  const s = stageNext(f);
+  if (!s) return '';
+  return `<div class="cont-next"><span class="grow">Next: <b>${esc(s.label)}</b> · ${esc(s.hint)}</span>
+    ${s.write && s.at != null && S.bars.length ? `<button class="btn sm" data-a="cfill" data-id="${f.id}" data-at="${s.at}">${icon('bank', 'sm')}Fill…</button>` : ''}
+    <button class="btn sm primary" data-a="snext" data-id="${f.id}">${esc(s.verb)}</button></div>`;
 }
 GA.cfill = (el) => { const f = file(el.dataset.id); if (f) openTo(f, { act: 'fill', at: +el.dataset.at }); };
-// one tap: Flow mode into the section, with its empty bars as the goal
-GA.cflow = (el) => { const f = file(el.dataset.id); if (f) openTo(f, { act: 'flow', at: +el.dataset.at, goal: +el.dataset.n || null }); };
 GA.cont = () => {
   const l = S.settings.lastSong, f = l && file(l.id);
   if (!f) return;
@@ -940,14 +934,27 @@ GA.cont = () => {
 // =====================================================================
 // SONG STATUS — Idea → Draft → Done, on the rows and as a filter on the home screen.
 // =====================================================================
-// Not set by hand: a freewrite is an idea, a song is a draft, and Done comes from its finish checklist.
-const STATUSES = [['idea', 'Idea', 'Just started, or a freewrite'], ['draft', 'Draft', 'Being written and shaped'], ['done', 'Done', 'Finished: written, rehearsed, recorded']];
-const statusOf = (f) => (f.status === 'done' ? 'done' : f.status === 'idea' || isFreewrite(f) ? 'idea' : 'draft');
+// Not set by hand: a freewrite is an idea, a song is a draft, and it's done when its steps are —
+// every section written and the mix exported (songs marked Done before then stay done).
+const STATUSES = [['idea', 'Idea', 'Just started, or a freewrite'], ['draft', 'Draft', 'Being written and shaped'], ['done', 'Done', 'Every section written, and exported']];
+const statusOf = (f) => (isFreewrite(f) ? 'idea' : f.status === 'done' || songDone(f) ? 'done' : f.status === 'idea' ? 'idea' : 'draft');
 const statusPill = (f) => { const s = statusOf(f); return `<span class="stp st-${s}">${STATUSES.find((x) => x[0] === s)[1]}</span>`; };
 
 // =====================================================================
 // THE WEEK — on Sundays (and Mondays, if you missed it): what the last 7 days added up to.
 // =====================================================================
+/** 2 if a and b rhyme, 1 if they're a slant (same vowel), 0 if not — or if they're one word ("night" / "tonight"). */
+function rhymeMatch(a, b) {
+  const ca = syl.clean(a || '').replace(/'/g, ''), cb = syl.clean(b || '').replace(/'/g, '');
+  if (!ca || !cb || ca.endsWith(cb) || cb.endsWith(ca)) return 0;
+  const ka = syl.rhymeKey(ca), kb = syl.rhymeKey(cb);
+  if (!ka || !kb) return 0;
+  if (ka === kb) return 2;
+  // one has its dictionary sound and the other doesn't yet: compare both by spelling
+  if (ka.startsWith('P:') !== kb.startsWith('P:')) return syl.offlineKey(ca) === syl.offlineKey(cb) ? 2 : 0;
+  const va = syl.vowelKey(ca), vb = syl.vowelKey(cb);
+  return va.length > 2 && va === vb ? 1 : 0;
+}
 const STOP = new Set('the a an and or but to of in on at for with my me i im i’m you your it its is are was be been this that they them we our so up down out from as by just like get got all no not yeah do dont don’t can cause what when how who why'.split(' '));
 const weekKey = () => { const d = new Date(); d.setDate(d.getDate() - d.getDay()); return dayKey(d); };
 function weekData() {
@@ -989,7 +996,8 @@ function recapSheet() {
     html: `<p class="recap-big"><b>${w.total.toLocaleString()}</b> bars in the last 7 days · ${plural(w.hit, 'day')} at ${t}</p>
       <div class="wk" aria-hidden="true">${w.days.map((d) => `<div class="wk-d${d.n >= t ? ' met' : ''}"><i style="height:${Math.round((d.n / max) * 100)}%"></i><span>${dayOf(d.k).toLocaleDateString(undefined, { weekday: 'narrow' })}</span></div>`).join('')}</div>
       <p class="src">Best day: ${dayOf(w.best.k).toLocaleDateString(undefined, { weekday: 'long' })}, ${plural(w.best.n, 'bar')}.</p>
-      ${weekDemos().length ? `<div class="sec-h">Your demos</div><ul class="list">${weekDemos().map((d) => `<li class="row" data-go="#/e/${d.f.id}"><span class="row-ic accent">${icon('flow')}</span><div class="row-main"><div class="row-t">${esc(d.f.title)}</div><div class="row-s">${d.now} of ${d.all} bars · up ${d.gain} this week</div></div><span class="reps-bar wk-dm"><i style="width:${Math.round((d.now / Math.max(1, d.all)) * 100)}%"></i></span></li>`).join('')}</ul>` : ''}
+      ${weekDone().length ? `<p class="recap-big"><b>${weekDone().length} / ${WEEK_GOAL}</b> songs done this week</p>` : ''}
+      ${weekDemos().length ? `<div class="sec-h">Your songs</div><ul class="list">${weekDemos().map((d) => `<li class="row" data-go="#/e/${d.f.id}"><span class="row-ic accent">${icon('flow')}</span><div class="row-main"><div class="row-t">${esc(d.f.title)}</div><div class="row-s">${d.now} of ${d.all} bars · up ${d.gain} this week</div></div><span class="reps-bar wk-dm"><i style="width:${Math.round((d.now / Math.max(1, d.all)) * 100)}%"></i></span></li>`).join('')}</ul>` : ''}
       ${w.words.length ? `<div class="sec-h">Words you leaned on</div><div class="chips">${w.words.map(([x, n]) => `<span class="chip sm">${esc(x)}<sup>${n}</sup></span>`).join('')}</div>` : ''}
       ${w.lines.length ? `<div class="sec-h">Lines with the most rhymes</div><ul class="list">${w.lines.map((l) => `<li class="row" data-a="hit" data-id="${l.f.id}" data-r="${l.r}"><span class="row-ic accent">${icon('rhyme')}</span><div class="row-main"><div class="row-t wrap">${esc(l.text)}</div><div class="row-s">${esc(l.f.title)} · ${plural(l.score, 'rhyming word')}</div></div></li>`).join('')}</ul>` : ''}`,
   });

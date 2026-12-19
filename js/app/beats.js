@@ -1,6 +1,6 @@
 /* LosSoulx FlowPad — the beat library: every imported beat in one place, read closely (tempo and how
  * sure, bar 1, key, swing, drums and their feel, where it changes), checked by ear, filtered, and
- * one tap from a song, a demo or a freewrite. What you correct is kept, to score the analysis by. */
+ * one tap from a song or a freewrite. What you correct is kept, to score the analysis by. */
 'use strict';
 
 // Raised when the analysis gets better: beats read by an older one are read again in the background
@@ -102,7 +102,7 @@ const beatFeel = (b) => b.feel || b.feelGuess || null;
 const shownCutsNow = (b) => (b.cuts || []).map((x) => clamp(x + beatBias, 1, b.bars - 1)).filter((x, i, a) => x < b.bars && a.indexOf(x) === i);
 
 // The beat's usual pattern, over its bars with drums: for each drum, the steps it hits in at least
-// a third of them — for the Pocket drill and a song's "fits your bars"
+// a third of them — for a song's "fits your bars"
 function typicalOf(hits, a = 0, z = hits ? hits.length : 0) {
   if (!hits || !hits.length) return null;
   const out = {}, n = Math.max(1, z - a);
@@ -113,7 +113,7 @@ function typicalOf(hits, a = 0, z = hits ? hits.length : 0) {
   }
   return out;
 }
-/** A light list of the library for what can't wait on the database (the Pocket drill's setup). */
+/** A light list of the library for what can't wait on the database (a song's "fits your bars"). */
 function beatLite(b) {
   S.beatsLite = (S.beatsLite || []).filter((x) => x.id !== b.id);
   const t = b.drumFix && b.drumFix.all ? b.drumFix.all : typicalOf(b.hits);
@@ -291,10 +291,10 @@ async function checkBeat(rec, buf, { verify = true } = {}) {
 // =====================================================================
 // THE LIBRARY PAGE
 // =====================================================================
-/** Songs on a beat, the last time one changed, and the demos on it that are done. */
+/** Songs on a beat, the last time one changed, and how many of them are done. */
 function beatUse(id) {
   const songs = S.files.filter((f) => f.track && f.track.id === id);
-  return { songs, last: songs.reduce((m, f) => Math.max(m, f.updated || 0), 0), done: songs.filter((f) => f.demo && statusOf(f) === 'done').length };
+  return { songs, last: songs.reduce((m, f) => Math.max(m, f.updated || 0), 0), done: songs.filter((f) => statusOf(f) === 'done').length };
 }
 /**
  * How well a beat suits the bars in your bank: their usual syllables a bar at this tempo, against an
@@ -453,8 +453,7 @@ function beatMenu(b, after) {
   sheet({
     title: b.name,
     items: [
-      { label: 'New song on this beat', icon: 'file', hint: 'At its tempo', onClick: () => songOnBeat(b) },
-      { label: 'Demo song on this beat', icon: 'flow', hint: 'Its sections laid out, filled from your bank', onClick: () => demoSetup({ track: b.id }) },
+      { label: 'New song on this beat', icon: 'file', hint: 'At its tempo, its sections laid out', onClick: () => demoSetup({ track: b.id }) },
       { label: 'Freewrite on this beat', icon: 'pen', onClick: () => newFreewrite({ track: b.id, bpm: b.bpm }) },
       { label: b.verified ? 'Tempo checked ✓' : 'Check the tempo', icon: 'metro', hint: b.verified ? `${b.bpm} BPM, by ear — check again` : g.bpm ? `Heard ${g.bpm} BPM${g.conf != null ? `, ${g.conf < 0.12 ? 'not sure' : g.conf < 0.3 ? 'fairly sure' : 'sure'}` : ''} · 4 bars with a click` : '4 bars with a click', onClick: async () => { if (await checkBeat(b)) after(); } },
       { label: 'Tempo, start and loop', icon: 'edit', onClick: async () => { if (await checkBeat(b, null, { verify: false })) after(); } },
@@ -462,19 +461,11 @@ function beatMenu(b, after) {
       { label: 'Tags & mood…', icon: 'sparkle', hint: (b.tags || []).join(', ') || 'Dark, chill, hype…', onClick: () => beatTagSheet(b, after) },
       { label: b.fav ? 'Unfavourite' : 'Favourite', icon: 'check', onClick: async () => { b.fav = !b.fav; await db.put('beats', b); after(); } },
       { label: 'Rename', icon: 'edit', onClick: async () => { const nm = await ask({ title: 'Rename beat', value: b.name }); if (nm) { b.name = nm; await db.put('beats', b); beatLite(b); after(); } } },
-      { label: u.songs.length ? `On ${plural(u.songs.length, 'song')}` : 'Not on a song yet', icon: 'project', hint: u.songs.length ? `${u.done ? `${plural(u.done, 'demo')} done · ` : ''}takes and songs` : 'Write one on it', onClick: () => beatStats(b) },
+      { label: u.songs.length ? `On ${plural(u.songs.length, 'song')}` : 'Not on a song yet', icon: 'project', hint: u.songs.length ? `${u.done ? `${u.done} done · ` : ''}takes and songs` : 'Write one on it', onClick: () => beatStats(b) },
       { label: 'Read it again', icon: 'loop', hint: S.settings.beatHQ ? 'With high-accuracy drums' : 'Tempo kept; drums, key and the rest again', onClick: () => beatJob(b.name, async () => { await analyseBeat(b, null, { redo: true }); }) },
       { label: 'Delete beat', icon: 'trash', danger: true, hint: u.songs.length ? `${plural(u.songs.length, 'song')} go back to drum patterns` : '', onClick: () => deleteBeat(b, after) },
     ],
   });
-}
-async function songOnBeat(b) {
-  const p = await scratchProject(), now = Date.now();
-  const f = normFile({ id: FP.uid(), projectId: p.id, folderId: null, title: 'Untitled', created: now, updated: now, bpm: b.bpm, beat: { def: patternsSorted()[0]?.id || 'p-boombap', bars: {} } });
-  f.track = { id: b.id, drums: false };
-  S.files.push(f);
-  await db.put('files', f);
-  go(`#/e/${f.id}`);
 }
 function feelSheet(b, after) {
   sheet({
@@ -510,14 +501,14 @@ function beatTagSheet(b, after) {
   sh.onclose = after;
   draw();
 }
-/** Where a beat's been used: its songs (open one), how many takes, how many demos done. */
+/** Where a beat's been used: its songs (open one), how many takes, which are done. */
 async function beatStats(b) {
   const u = beatUse(b.id);
-  if (!u.songs.length) { songOnBeat(b); return; }
+  if (!u.songs.length) { demoSetup({ track: b.id }); return; }
   const takes = (await Promise.all(u.songs.map((f) => db.byIndex('recordings', 'fileId', f.id)))).map((r) => r.length);
   sheet({
     title: `On ${plural(u.songs.length, 'song')}`,
-    items: u.songs.sort(byUpd).map((f, i) => ({ label: f.title, icon: isFreewrite(f) ? 'pen' : 'file', hint: [statusOf(f) === 'done' ? 'Done' : f.demo ? 'Demo' : '', takes[u.songs.indexOf(f)] ? plural(takes[u.songs.indexOf(f)], 'take') : '', `${ago(f.updated)}`].filter(Boolean).join(' · '), onClick: () => go(`#/e/${f.id}`) })),
+    items: u.songs.sort(byUpd).map((f, i) => ({ label: f.title, icon: isFreewrite(f) ? 'pen' : 'file', hint: [statusOf(f) === 'done' ? 'Done' : '', takes[u.songs.indexOf(f)] ? plural(takes[u.songs.indexOf(f)], 'take') : '', `${ago(f.updated)}`].filter(Boolean).join(' · '), onClick: () => go(`#/e/${f.id}`) })),
   });
 }
 async function deleteBeat(b, after) {

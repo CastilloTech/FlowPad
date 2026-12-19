@@ -30,10 +30,8 @@ async function load() {
   S.flows = fl ? fl.list : [];
   const rp = kv.find((x) => x.id === 'reps');
   S.reps = rp && rp.days ? rp : { id: 'reps', days: {}, start: null };
-  const wk = kv.find((x) => x.id === 'workshop');
-  S.ws = { ...wsNew(), ...(wk && wk.xp ? wk : {}) };
   S.bars = await db.all('bars');
-  // the beat library: how many, and what the Pocket drill can play (the blobs stay in the database)
+  // the beat library: how many, and a light list of each (the blobs stay in the database)
   const beats = await db.all('beats');
   S.beatN = beats.length;
   S.beatsLite = [];

@@ -117,7 +117,7 @@ function flowMode(ed, { syncTransport, stopPlayer, updateTransportUI, sayTake, o
     $f('#fmprog i').style.width = `${Math.min(1, Math.max(0, g ? g.p : 0)) * 100}%`;
     // the rule of 100, whatever the goal: bars left today (the "today" goal says it already)
     const day = $f('#fmday'), t = repTarget(), left = t - barsToday();
-    day.hidden = !!(GOALS[goalI] && GOALS[goalI].today) || !!S.settings.repsHidden;
+    day.hidden = !!(GOALS[goalI] && GOALS[goalI].today) || !S.settings.repsOnHome;
     day.textContent = left > 0 ? `${left} bars left today` : `${t} today ✓`;
     day.classList.toggle('met', left <= 0);
     if (wasMet === false && met) headsUp(g.hit);
