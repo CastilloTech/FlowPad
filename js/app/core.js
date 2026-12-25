@@ -276,7 +276,7 @@ function toast(msg, action) {
 function swipeDown(el, { onClose, canStart = () => true, base = '' }) {
   let y0 = 0, x0 = 0, dy = 0, t0 = 0, on = false, dead = false;
   el.addEventListener('touchstart', (e) => {
-    if (e.touches.length > 1 || e.target.closest('input, textarea, select, .range, .seq')) { dead = true; return; }
+    if (e.touches.length > 1 || e.target.closest('input, textarea, select, .range, .seq, .rg')) { dead = true; return; }
     y0 = e.touches[0].clientY; x0 = e.touches[0].clientX; t0 = performance.now(); dy = 0; on = false; dead = false;
   }, { passive: true });
   el.addEventListener('touchmove', (e) => {

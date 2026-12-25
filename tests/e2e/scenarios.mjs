@@ -1039,6 +1039,107 @@ export default [
   },
 
   {
+    name: 'rearrange: move a bar up, down into the next section, drag a section and a bar, Alt+arrows, one Undo',
+    async run() {
+      const { sleep, bars, menu, barRow, toastAct, pointer, mid } = E2E;
+      await E2E.songWith('Order', [
+        { type: 'label', text: 'Verse' }, barRow('one'), barRow('two'), barRow('three'), { type: 'blank' },
+        { type: 'label', text: 'Hook' }, barRow('hook'), barRow('line'),
+      ]);
+      const layout = () => S.cur.sheet.filter((x) => x.type !== 'blank').map((x) => (x.type === 'label' ? `#${x.text}` : x.cells.join('').replace(/-/g, '').trim() || '_')).join(' ');
+      const out = { start: layout() };
+      const open = async (el) => { el.click(); await sleep(300); menu(/^Move…/).click(); await sleep(350); };
+      // bar 2 → Move… → ↑
+      await open(bars()[1].querySelector('[data-a="bar-menu"]'));
+      out.title = document.querySelector('.sheet-wrap.open .sheet-h h2').textContent;
+      out.list = [...document.querySelectorAll('.rg-r')].map((r) => r.textContent.trim().replace(/\s+/g, ' '));
+      out.selected = document.querySelector('.rg-r.sel').textContent.trim();
+      out.what = document.querySelector('.rg-what').textContent;
+      document.querySelector('[data-a="rgup"]').click(); await sleep(150);
+      out.afterUpSel = document.querySelector('.rg-r.sel .rg-n').textContent;
+      document.querySelector('.rg-foot [data-close]').click(); await sleep(400);
+      out.up = layout();
+      out.toast = document.querySelector('#toast').textContent;
+      toastAct().click(); await sleep(300);
+      out.undone = layout();
+      // the last verse bar → ↓ goes to the top of Hook
+      await open(bars()[2].querySelector('[data-a="bar-menu"]'));
+      document.querySelector('[data-a="rgdn"]').click(); await sleep(150);
+      document.querySelector('.rg-foot [data-close]').click(); await sleep(400);
+      out.down = layout();
+      out.blankBeforeHook = S.cur.sheet[S.cur.sheet.findIndex((x) => x.type === 'label' && x.text === 'Hook') - 1].type;
+      // drag the Hook section above the Verse by its handle
+      await open([...document.querySelectorAll('.blk.label')].find((l) => /Hook/.test(l.textContent)));
+      out.secWhat = document.querySelector('.rg-what').textContent;
+      const hh = document.querySelector('.rg-l .rg-h[aria-label="Move Hook"]'), vh = document.querySelector('.rg-l .rg-h[aria-label="Move Verse"]');
+      const a = mid(hh), b = mid(vh);
+      pointer('pointerdown', hh, a);
+      pointer('pointermove', document, { x: a.x, y: a.y - 10 });
+      pointer('pointermove', document, { x: b.x, y: b.y - 20 });
+      pointer('pointerup', document, { x: b.x, y: b.y - 20 });
+      await sleep(150);
+      out.dragSecList = [...document.querySelectorAll('.rg-l b')].map((x) => x.textContent);
+      // drag bar "hook" (first in Hook) to the end of the Verse
+      const hb = [...document.querySelectorAll('.rg-bar')].find((r) => /hook/.test(r.textContent)).querySelector('.rg-h');
+      const lastVerse = [...document.querySelectorAll('.rg-s')].pop().querySelector('.rg-bar:last-child');
+      const c = mid(hb), d = mid(lastVerse);
+      pointer('pointerdown', hb, c);
+      pointer('pointermove', document, { x: c.x, y: c.y + 10 });
+      pointer('pointermove', document, { x: d.x, y: d.y + 18 });
+      pointer('pointerup', document, { x: d.x, y: d.y + 18 });
+      await sleep(150);
+      out.dragNums = [...document.querySelectorAll('.rg-n')].map((x) => x.textContent).join('');
+      document.querySelector('.rg-foot [data-close]').click(); await sleep(400);
+      out.dragged = layout();
+      // Alt+↑ on the bar you're typing in
+      const B = bars().find((x) => /two/.test(E2E.steps(x)));
+      B.querySelector('.cell').click(); await sleep(200);
+      document.querySelector('#cin').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', altKey: true, bubbles: true, cancelable: true }));
+      await sleep(300);
+      out.alt = layout();
+      out.altCur = E2E.steps(document.querySelector('.blk.bar.cur')).replace(/[·\s-]/g, '');
+      // linked hooks: reorder one, the other follows; move a bar between them, it isn't lost
+      await E2E.songWith('Linked', [
+        { type: 'label', text: 'Hook', link: 'k1' }, barRow('up'), barRow('down'), { type: 'blank' },
+        { type: 'label', text: 'Verse' }, barRow('mid'), { type: 'blank' },
+        { type: 'label', text: 'Hook', link: 'k1' }, barRow('up'), barRow('down'),
+      ]);
+      await open(bars()[1].querySelector('[data-a="bar-menu"]'));
+      out.linkedTag = document.querySelectorAll('.rg-l .lnk').length;
+      document.querySelector('[data-a="rgup"]').click(); await sleep(150);
+      document.querySelector('.rg-foot [data-close]').click(); await sleep(400);
+      out.linked = layout();
+      await open(bars()[2].querySelector('[data-a="bar-menu"]'));
+      document.querySelector('[data-a="rgdn"]').click(); await sleep(150);
+      document.querySelector('.rg-foot [data-close]').click(); await sleep(400);
+      out.intoLinked = layout();
+      return out;
+    },
+    check(r, assert) {
+      assert.equal(r.start, '#Verse one two three #Hook hook line');
+      assert.equal(r.title, 'Rearrange');
+      assert.deepEqual(r.list, ['Verse3 bars', '1one', '2two', '3three', 'Hook2 bars', '4hook', '5line']);
+      assert.equal(r.selected, '2two');
+      assert.equal(r.what, 'Bar 2');
+      assert.equal(r.afterUpSel, '1');
+      assert.equal(r.up, '#Verse two one three #Hook hook line');
+      assert.equal(r.toast, 'New orderUndo');
+      assert.equal(r.undone, r.start, 'one Undo puts the old order back');
+      assert.equal(r.down, '#Verse one two #Hook three hook line');
+      assert.equal(r.blankBeforeHook, 'blank', 'a section still has its gap above it');
+      assert.equal(r.secWhat, 'Hook, with its 3 bars');
+      assert.deepEqual(r.dragSecList, ['Hook', 'Verse']);
+      assert.equal(r.dragNums, '12345', 'numbers follow the new order');
+      assert.equal(r.dragged, '#Hook three line #Verse one two hook');
+      assert.equal(r.alt, '#Hook three line #Verse two one hook');
+      assert.equal(r.altCur, 'two', 'you stay on the bar you moved');
+      assert.equal(r.linkedTag, 2);
+      assert.equal(r.linked, '#Hook down up #Verse mid #Hook down up', 'the linked copy follows');
+      assert.equal(r.intoLinked, '#Hook mid down up #Verse #Hook mid down up', 'a bar moved into a linked hook goes into both');
+    },
+  },
+
+  {
     name: 'headphone delay: tapping 150 ms after the clicks measures about 150 ms, and it\'s used',
     audio: true,
     async run() {
@@ -1109,7 +1210,7 @@ export default [
       assert.equal(r.applied, 'Late · · · night, · · · pen · · · tight, city lights glow · · ·');
       assert.match(r.toast, /“On the beat” appliedUndo/);
       assert.ok(r.undone.startsWith('Late'), r.undone);
-      assert.deepEqual(r.barMenu, ['Rhythm…', 'Punch in from here…', 'Insert bar above', 'Insert bar below', 'Clear bar', 'Move to bar bank', 'Delete bar']);
+      assert.deepEqual(r.barMenu, ['Rhythm…', 'Move…', 'Punch in from here…', 'Insert bar above', 'Insert bar below', 'Clear bar', 'Move to bar bank', 'Delete bar']);
       assert.deepEqual(r.flows.slice(0, 4), ['Spread evenly', 'One syllable per step', 'Fit to the beat', 'My flow']);
       assert.ok(r.flows.includes('Straight 8ths'));
     },

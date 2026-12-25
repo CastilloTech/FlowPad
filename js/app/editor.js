@@ -521,6 +521,16 @@ function Editor(id) {
   const linkSnap = {};
   /** Rows at+1 .. its section's last bar: what a linked section is made of. */
   const linkBlock = (at) => { let z = at; for (let x = at + 1; x < rows.length && rows[x].type !== 'label'; x++) if (rows[x].type === 'bar') z = x; return [at + 1, z]; };
+  /** What each linked group looks like now (on opening, after Undo), so the next change is told apart from the copies. */
+  function linkSeed() {
+    Object.keys(linkSnap).forEach((k) => delete linkSnap[k]);
+    rows.forEach((x, i) => {
+      if (x.type !== 'label' || !x.link || linkSnap[x.link] != null) return;
+      const [a, z] = linkBlock(i);
+      linkSnap[x.link] = JSON.stringify(rows.slice(a, z + 1).map((r) => (r.type === 'bar' ? r.cells : r.type)));
+    });
+  }
+  linkSeed();
   function linkSync() {
     const groups = {};
     let changed = false;
@@ -644,6 +654,7 @@ function Editor(id) {
   function restore(json) {
     const before = wordSpots();
     rows.splice(0, rows.length, ...JSON.parse(json));
+    linkSeed();
     hist.snap = json;
     hist.typing = 0;
     if (cur && !isBarRow(cur.r)) cur = null;
@@ -875,6 +886,7 @@ function Editor(id) {
     else if (e.key === 'Tab') { e.preventDefault(); step(e.shiftKey ? -1 : 1); }
     else if (e.key === 'ArrowRight' && s === inp.value.length) { e.preventDefault(); step(1); }
     else if (e.key === 'ArrowLeft' && s === 0 && en === 0) { e.preventDefault(); step(-1); }
+    else if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { e.preventDefault(); nudgeBar(cur.r, e.key === 'ArrowUp' ? -1 : 1); }
     else if (e.key === 'ArrowDown') { e.preventDefault(); vert(1); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); vert(-1); }
     else if (e.key === 'Escape') inp.blur();
@@ -1246,6 +1258,7 @@ function Editor(id) {
         ...(secRows(r).some((y) => y.type === 'bar' && y.cells.some((c) => c.trim())) ? [{ label: 'Repeat it, linked', icon: 'copy', hint: 'A copy at the end of the song that stays the same as this one', onClick: () => { const at = repeatLinked(r); const b = blkEl(at); if (b) b.scrollIntoView({ block: 'start', behavior: 'smooth' }); toast(`${rows[r].text} repeated and linked`, { label: 'Undo', fn: undo }); } }] : []),
         ...(rows.some((x, i) => x.type === 'label' && i !== r && sameName(x.text, rows[r].text) && (!x.link || x.link !== rows[r].link)) ? [{ label: `Link the other ${rows[r].text}s`, icon: 'loop', hint: 'They take these words, and stay the same from now on', onClick: () => { const n = linkOthers(r); toast(`${plural(n, 'section')} linked`, { label: 'Undo', fn: undo }); } }] : []),
         ...(rows[r].link ? [{ label: 'Unlink', icon: 'x', hint: 'Change this one without the others following', onClick: () => { const k = rows[r].link; delete rows[r].link; if (rows.filter((x) => x.type === 'label' && x.link === k).length < 2) rows.forEach((x) => { if (x.link === k) delete x.link; }); commit(); toast('Unlinked', { label: 'Undo', fn: undo }); } }] : []),
+        { label: 'Move…', icon: 'order', hint: 'The whole section with its bars, or its bars one by one', onClick: () => rearrange(rows[r]) },
         { label: 'More…', icon: 'more', hint: 'Harvest lines, rename, remove the label', onClick: () => labelMore(r) },
       ],
     });
@@ -1269,6 +1282,7 @@ function Editor(id) {
       items: [
         ...(S.bars.length ? [{ label: 'Fill…', icon: 'bank', hint: row.cells.some((c) => c.trim()) ? 'A banked bar below this one' : 'The banked bars that fit here, or its whole section', onClick: () => fillMenu(r) }] : []),
         { label: 'Rhythm…', icon: 'flow', hint: 'Cadences, triplets, mumble or tap one in', onClick: () => rhythmSheet(r) },
+        { label: 'Move…', icon: 'order', hint: 'Up, down, into another section — or rearrange the whole song', onClick: () => rearrange(row) },
         ...(row.cells.some((c) => c.trim()) ? [{ label: 'Punch in from here…', icon: 'mic', hint: 'Re-record just these bars — the song’s take keeps the rest', onClick: () => punchSheet(r) }] : []),
         { label: 'Insert bar above', icon: 'plus', onClick: () => { if (cur && cur.r >= r) cur.r++; insertBar(r); activate(r, 0); } },
         { label: 'Insert bar below', icon: 'plus', onClick: () => { if (cur && cur.r > r) cur.r++; insertBar(r + 1); activate(r + 1, 0); } },
@@ -1298,6 +1312,226 @@ function Editor(id) {
     sound('remove');
     toast('Moved to the bar bank', { label: 'Undo', fn: () => { undo(); bankRemove(b.id); } });
   }
+  // ----- rearrange: bars up and down (across sections too), sections with all their bars -----
+  /**
+   * The song as sections: [{ label: row | null, bars: [[bar, ...blank rows under it]] }]. The first
+   * is the bars above any label. Blank rows at a section's end aren't kept: unitRows puts one back
+   * before each label.
+   */
+  function sectionUnits(list = rows) {
+    const out = [{ label: null, bars: [] }];
+    list.forEach((x) => {
+      if (x.type === 'label') out.push({ label: x, bars: [] });
+      else if (x.type === 'bar') out[out.length - 1].bars.push([x]);
+      else { const s = out[out.length - 1]; if (s.bars.length) s.bars[s.bars.length - 1].push(x); }
+    });
+    out.forEach((s) => { const g = s.bars[s.bars.length - 1]; if (g) g.splice(1); });
+    return out;
+  }
+  function unitRows(units) {
+    const out = [];
+    units.forEach((s) => {
+      if (s.label) { if (out.length) out.push({ type: 'blank' }); out.push(s.label); }
+      s.bars.forEach((g) => out.push(...g));
+    });
+    return out;
+  }
+  /** In units: bar bi of section si one place up (d -1) or down — past its neighbour, or over a section's edge. Its new [si, bi], or null at either end. */
+  function stepBar(units, si, bi, d) {
+    const s = units[si], g = s.bars[bi];
+    let ti = si, tj = bi + d;
+    if (tj < 0 || tj >= s.bars.length) {
+      ti = si + d;
+      if (ti < 0 || ti >= units.length || (ti === 0 && !units[0].bars.length)) return null;
+      tj = d < 0 ? units[ti].bars.length : 0;
+    }
+    s.bars.splice(bi, 1);
+    units[ti].bars.splice(tj, 0, g);
+    return [ti, tj];
+  }
+  /** A whole section one place up or down (the bars above the first label stay first). Its new index, or null. */
+  function stepSec(units, si, d) {
+    const ti = si + d;
+    if (si < 1 || ti < 1 || ti >= units.length) return null;
+    units.splice(ti, 0, ...units.splice(si, 1));
+    return ti;
+  }
+  /**
+   * The sheet in a new order (the same row objects); false if nothing moved. moved: the bar that
+   * moved, so a linked section it went into is the one the others copy (not the one it left).
+   */
+  function applyOrder(next, moved) {
+    const key = (l) => l.filter((x) => x.type !== 'blank');
+    const a = key(rows), b = key(next);
+    if (a.length === b.length && a.every((x, i) => x === b[i])) return false;
+    const at = cur ? rows[cur.r] : null, k = cur ? cur.k : 0;
+    rows.splice(0, rows.length, ...next);
+    const m = moved && moved.type === 'bar' ? rows.indexOf(moved) : -1;
+    cur = m >= 0 ? { r: m, k: 0 } : null;
+    nowLine = -1;
+    commit();
+    cur = null;
+    const r = at ? rows.indexOf(at) : -1;
+    if (r >= 0 && isBarRow(r)) activate(r, Math.min(k, lastStep(r)));
+    return true;
+  }
+  /** Where a bar row sits in the units: [si, bi]. */
+  const unitOf = (units, row) => { for (let i = 0; i < units.length; i++) { const j = units[i].bars.findIndex((g) => g[0] === row); if (j >= 0) return [i, j]; } return null; };
+  /** Alt+↑ / Alt+↓ on the bar you're in. */
+  function nudgeBar(r, d) {
+    const units = sectionUnits(), p = unitOf(units, rows[r]);
+    const to = p && stepBar(units, p[0], p[1], d);
+    if (!to) return toast(d < 0 ? 'Already the first bar' : 'Already the last bar');
+    const row = rows[r], k = cur ? cur.k : 0;
+    applyOrder(unitRows(units), row);
+    const nr = rows.indexOf(row);
+    activate(nr, Math.min(k, lastStep(nr)));
+    if (to[0] !== p[0]) toast(units[to[0]].label ? `Into ${units[to[0]].label.text}` : 'Above the first section', { label: 'Undo', fn: undo });
+  }
+
+  /**
+   * Every bar and section in a list: drag one by its handle (a section takes its bars along), or
+   * tap one and move it with ↑ ↓. The new order goes in when the sheet closes, in one Undo.
+   * focus: the row to start on (a bar or a label).
+   */
+  function rearrange(focus) {
+    let units = sectionUnits();
+    let sel = null; // { s, b } — b -1 for a whole section
+    if (focus) {
+      if (focus.type === 'label') sel = { s: units.findIndex((u) => u.label === focus), b: -1 };
+      else { const p = unitOf(units, focus); if (p) sel = { s: p[0], b: p[1] }; }
+    }
+    const line = (bar) => { const t = barView(bar.cells).text.trim(); return t ? esc(t) : '<i>empty bar</i>'; };
+    const paint = () => {
+      let n = 0;
+      list.innerHTML = units.map((u, si) => {
+        if (!u.label && !u.bars.length) return '';
+        const head = u.label
+          ? `<div class="rg-r rg-l${sel && sel.s === si && sel.b < 0 ? ' sel' : ''}" data-a="rgsel" data-s="${si}" data-b="-1"><button class="rg-h" aria-label="Move ${esc(u.label.text)}">${icon('grip')}</button><b>${esc(u.label.text)}</b>${u.label.link ? `<span class="lnk">${icon('loop', 'sm')}linked</span>` : ''}<small>${plural(u.bars.length, 'bar')}</small></div>`
+          : '';
+        const bars = u.bars.map((g, bi) => `<div class="rg-r rg-bar${sel && sel.s === si && sel.b === bi ? ' sel' : ''}" data-a="rgsel" data-s="${si}" data-b="${bi}"><button class="rg-h" aria-label="Move bar ${n + 1}">${icon('grip')}</button><span class="rg-n">${++n}</span><span class="rg-t">${line(g[0])}</span></div>`).join('');
+        return `<div class="rg-s${u.label ? '' : ' top'}" data-s="${si}">${head}<div class="rg-bars">${bars}</div></div>`;
+      }).join('');
+      const q = sel && list.querySelector(`.rg-r[data-s="${sel.s}"][data-b="${sel.b}"]`);
+      upB.disabled = dnB.disabled = !q;
+      what.textContent = !sel ? 'Tap a bar or a section, then move it — or drag it by ≡' : sel.b < 0 ? `${units[sel.s].label.text}, with its ${plural(units[sel.s].bars.length, 'bar')}` : `Bar ${[...list.querySelectorAll('.rg-bar')].indexOf(q) + 1}`;
+      return q;
+    };
+    const sh = sheet({
+      title: 'Rearrange',
+      cls: 'rg-sheet',
+      html: `<div class="rg"></div><div class="rg-foot"><span class="rg-what"></span><button class="icon-btn" data-a="rgup" aria-label="Move up">${icon('up')}</button><button class="icon-btn" data-a="rgdn" aria-label="Move down">${icon('down')}</button><button class="btn primary" data-close>Done</button></div>`,
+      actions: {
+        rgsel: (el, e) => { if (e.target.closest('.rg-h')) return; sel = { s: +el.dataset.s, b: +el.dataset.b }; paint(); },
+        rgup: () => move(-1),
+        rgdn: () => move(1),
+      },
+    });
+    const list = $('.rg', sh.el), upB = $('[data-a="rgup"]', sh.el), dnB = $('[data-a="rgdn"]', sh.el), what = $('.rg-what', sh.el);
+    function move(d) {
+      if (!sel) return;
+      if (sel.b < 0) { const t = stepSec(units, sel.s, d); if (t == null) return buzz(8); sel.s = t; }
+      else { const t = stepBar(units, sel.s, sel.b, d); if (!t) return buzz(8); sel = { s: t[0], b: t[1] }; }
+      const q = paint();
+      if (q) q.scrollIntoView({ block: 'nearest' });
+    }
+    // keys on a handle: ↑ ↓ move it
+    list.addEventListener('keydown', (e) => {
+      const h = e.target.closest('.rg-h');
+      if (!h || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+      e.preventDefault();
+      const r = h.closest('.rg-r');
+      sel = { s: +r.dataset.s, b: +r.dataset.b };
+      move(e.key === 'ArrowUp' ? -1 : 1);
+      const q = list.querySelector('.rg-r.sel .rg-h');
+      if (q) q.focus();
+    });
+
+    // drag by the handle: the row (or the whole section) follows the pointer through the list
+    const dg = { el: null, sec: false, y: 0, raf: 0 };
+    const place = () => {
+      const y = dg.y;
+      if (dg.sec) {
+        const secs = [...list.querySelectorAll('.rg-s:not(.top)')].filter((x) => x !== dg.el);
+        const before = secs.find((x) => { const r = x.getBoundingClientRect(); return r.top + r.height / 2 > y; });
+        if (before ? dg.el.nextElementSibling !== before : list.lastElementChild !== dg.el) list.insertBefore(dg.el, before || null);
+        return;
+      }
+      const secs = [...list.querySelectorAll('.rg-s')];
+      const s = secs.filter((x) => x.getBoundingClientRect().top <= y).pop() || secs[0];
+      const box = s.querySelector('.rg-bars');
+      const before = [...box.children].filter((x) => x !== dg.el).find((x) => { const r = x.getBoundingClientRect(); return r.top + r.height / 2 > y; });
+      if (dg.el.parentNode !== box || (before ? dg.el.nextElementSibling !== before : box.lastElementChild !== dg.el)) box.insertBefore(dg.el, before || null);
+    };
+    const scroll = () => {
+      dg.raf = 0;
+      if (!dg.el) return;
+      const r = sh.el.getBoundingClientRect(), zone = 56;
+      const v = dg.y < r.top + zone ? -(r.top + zone - dg.y) : dg.y > r.bottom - zone ? dg.y - (r.bottom - zone) : 0;
+      if (!v) return;
+      sh.el.scrollTop += Math.max(-18, Math.min(18, v / 3));
+      place();
+      dg.raf = requestAnimationFrame(scroll);
+    };
+    list.addEventListener('pointerdown', (e) => {
+      const h = e.target.closest('.rg-h');
+      if (!h || e.button > 0) return;
+      e.preventDefault();
+      const r = h.closest('.rg-r');
+      dg.sec = r.classList.contains('rg-l');
+      dg.el = dg.sec ? r.closest('.rg-s') : r;
+      dg.y = e.clientY;
+      sel = { s: +r.dataset.s, b: +r.dataset.b };
+      list.querySelectorAll('.sel').forEach((x) => x.classList.remove('sel'));
+      r.classList.add('sel');
+      dg.el.classList.add('lift');
+      list.classList.add('dragging');
+      buzz(8);
+    });
+    const onMove = (e) => {
+      if (!dg.el) return;
+      e.preventDefault();
+      dg.y = e.clientY;
+      place();
+      if (!dg.raf) dg.raf = requestAnimationFrame(scroll);
+    };
+    const onUp = () => {
+      if (!dg.el) return;
+      const el = dg.el;
+      dg.el = null;
+      el.classList.remove('lift');
+      list.classList.remove('dragging');
+      // read the new order off the list
+      const was = units;
+      const dragged = sel;
+      units = [...list.querySelectorAll('.rg-s')].map((x) => ({ label: was[+x.dataset.s].label, bars: [...x.querySelectorAll('.rg-bar')].map((b) => was[+b.dataset.s].bars[+b.dataset.b]) }));
+      if (!units.length || units[0].label) units.unshift({ label: null, bars: [] });
+      if (dragged.b < 0) sel = { s: units.findIndex((u) => u.label === was[dragged.s].label), b: -1 };
+      else { const p = unitOf(units, was[dragged.s].bars[dragged.b][0]); sel = p ? { s: p[0], b: p[1] } : null; }
+      paint();
+    };
+    document.addEventListener('pointermove', onMove, { passive: false });
+    document.addEventListener('pointerup', onUp);
+    document.addEventListener('pointercancel', onUp);
+    list.addEventListener('touchmove', (e) => { if (dg.el) e.preventDefault(); }, { passive: false });
+
+    const q = paint();
+    if (q) setTimeout(() => q.scrollIntoView({ block: 'center' }), 30);
+    sh.onclose = () => {
+      document.removeEventListener('pointermove', onMove);
+      document.removeEventListener('pointerup', onUp);
+      document.removeEventListener('pointercancel', onUp);
+      if (ed.gone) return;
+      const s = sel && (sel.b < 0 ? units[sel.s].label : units[sel.s] && units[sel.s].bars[sel.b] && units[sel.s].bars[sel.b][0]);
+      if (applyOrder(unitRows(units), s)) {
+        sound('slot');
+        toast('New order', { label: 'Undo', fn: undo });
+        const b = s && blkEl(rows.indexOf(s));
+        if (b) b.scrollIntoView({ block: 'center', behavior: calm() ? 'auto' : 'smooth' });
+      }
+    };
+  }
+  VA.rearrange = () => rearrange(cur ? rows[cur.r] : null);
   /** The words of the last written bar above row i (what a bar put at i would follow). */
   function lineBefore(i) {
     for (let x = i - 1; x >= 0; x--) {
