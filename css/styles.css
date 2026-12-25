@@ -1387,3 +1387,15 @@ html:root[data-style="occult"] body {
 .rg-foot .btn { margin-left: 4px; }
 .rg-sheet .sheet-h { position: sticky; top: -6px; z-index: 3; margin: 0 -16px 4px; padding: 6px 16px 0; background: var(--surface); }
 .rg-bar:not(.sel):not(.lift) { border-radius: 0; }
+
+/* ---------- drag a bar by its ≡ ---------- */
+.bh .bgrip { display: grid; place-items: center; flex: none; width: 26px; height: 30px; margin: 0 -6px 0 -8px; color: var(--faint); cursor: grab; touch-action: none; -webkit-user-select: none; user-select: none; position: relative; }
+.bh .bgrip::after { content: ""; position: absolute; inset: -8px -6px; }
+.bh .bgrip .i { width: 15px; height: 15px; }
+.bh .bgrip:hover { color: var(--muted); }
+.blk.bar.bdragged { opacity: 0.3; }
+.blk.bghost, .blk.bar.bghost { position: fixed; top: 0; z-index: 60; margin: 0; pointer-events: none; background: var(--surface-2); border-radius: 14px; box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5), inset 0 0 0 1px var(--accent); opacity: 1; content-visibility: visible; }
+.bghost .bgrip { color: var(--accent); }
+.bdrop { position: fixed; top: 0; z-index: 61; height: 4px; border-radius: 2px; background: var(--accent); box-shadow: 0 0 12px var(--glow); pointer-events: none; }
+.bdrop[hidden] { display: none; }
+body.bar-dragging, body.bar-dragging * { cursor: grabbing !important; -webkit-user-select: none; user-select: none; }

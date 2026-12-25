@@ -1140,6 +1140,72 @@ export default [
   },
 
   {
+    name: 'drag a bar by its handle: drop it lower in its section, into another section, a tap does nothing, one Undo',
+    async run() {
+      const { sleep, bars, barRow, toastAct, pointer, mid } = E2E;
+      await E2E.songWith('Drag', [
+        { type: 'label', text: 'Verse' }, barRow('one'), barRow('two'), barRow('three'), { type: 'blank' },
+        { type: 'label', text: 'Hook' }, barRow('hook'), barRow('line'),
+      ]);
+      const layout = () => S.cur.sheet.filter((x) => x.type !== 'blank').map((x) => (x.type === 'label' ? `#${x.text}` : x.cells.join('').replace(/-/g, '').trim() || '_')).join(' ');
+      const bar = (w) => bars().find((b) => E2E.steps(b).replace(/[·\s-]/g, '') === w);
+      const out = { grips: document.querySelectorAll('.blk.bar .bgrip').length };
+      const dragTo = async (w, y, { check, up = true } = {}) => {
+        const g = bar(w).querySelector('.bgrip'), a = mid(g);
+        pointer('pointerdown', g, a);
+        pointer('pointermove', document, { x: a.x, y: a.y + 12 });
+        await sleep(40);
+        const ty = y();
+        pointer('pointermove', document, { x: a.x, y: ty });
+        await sleep(80);
+        if (check) check();
+        pointer(up ? 'pointerup' : 'pointercancel', document, { x: a.x, y: ty });
+        await sleep(350);
+      };
+      window.scrollTo(0, 0); await sleep(150);
+      // "one" to the end of the Verse (just inside the bottom of "three")
+      await dragTo('one', () => bar('three').getBoundingClientRect().bottom - 6, { check: () => {
+        out.ghost = !!document.querySelector('.bghost');
+        out.dimmed = bar('one') && bar('one').classList.contains('bdragged');
+        out.markShown = !document.querySelector('.bdrop').hidden;
+      } });
+      out.leftovers = document.querySelectorAll('.bghost, .bdrop').length;
+      out.moved = layout();
+      out.toast = document.querySelector('#toast').textContent;
+      toastAct().click(); await sleep(300);
+      out.undone = layout();
+      // "line" from the Hook to the top of the Verse
+      bar('one').scrollIntoView({ block: 'center' }); await sleep(150);
+      await dragTo('line', () => bar('one').getBoundingClientRect().top + 6);
+      out.across = layout();
+      out.acrossToast = document.querySelector('#toast').textContent;
+      // a tap on the handle, and a drag back to where it was, change nothing
+      const before = layout();
+      const g = bar('two').querySelector('.bgrip'), p = mid(g);
+      pointer('pointerdown', g, p); pointer('pointerup', document, p); await sleep(200);
+      await dragTo('two', () => bar('two').getBoundingClientRect().top + 8, { check: () => { out.markStill = document.querySelector('.bdrop').hidden; } });
+      out.still = layout() === before;
+      // let go with Escape-like cancel: nothing moves
+      await dragTo('two', () => bar('hook').getBoundingClientRect().top + 6, { up: false });
+      out.cancelled = layout() === before;
+      return out;
+    },
+    check(r, assert) {
+      assert.equal(r.grips, 5, 'every bar has a handle');
+      assert.ok(r.ghost && r.dimmed && r.markShown, 'the bar lifts, its place dims, a line shows where it lands');
+      assert.equal(r.leftovers, 0);
+      assert.equal(r.moved, '#Verse two three one #Hook hook line');
+      assert.equal(r.toast, 'Bar movedUndo');
+      assert.equal(r.undone, '#Verse one two three #Hook hook line');
+      assert.equal(r.across, '#Verse line one two three #Hook hook');
+      assert.equal(r.acrossToast, 'Bar moved into VerseUndo');
+      assert.ok(r.markStill, 'no line where nothing would change');
+      assert.ok(r.still);
+      assert.ok(r.cancelled);
+    },
+  },
+
+  {
     name: 'headphone delay: tapping 150 ms after the clicks measures about 150 ms, and it\'s used',
     audio: true,
     async run() {

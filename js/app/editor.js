@@ -342,7 +342,7 @@ function Editor(id) {
     return {
       kind: 'bar',
       N,
-      head: `<button class="bar-n" data-a="hear-bar" aria-label="Hear bar ${n}" title="Hear this bar">${n}</button>${pat}<span class="grow"></span>${bx}<span class="cnt${miss ? (off > 0 ? ' hi' : ' lo') : ''}"${miss ? ` title="${off > 0 ? off + ' over' : -off + ' under'} the ${f.target}-syllable target"` : ''}>${cnt} syl${miss ? ` <b>${off > 0 ? '+' : '−'}${Math.abs(off)}</b>` : ''}</span><button class="icon-btn bm" data-a="bar-menu" data-n="${n}" aria-label="Bar ${n} options">${icon('more')}</button>`,
+      head: `<span class="bgrip" title="Drag to move this bar" aria-hidden="true">${icon('grip')}</span><button class="bar-n" data-a="hear-bar" aria-label="Hear bar ${n}" title="Hear this bar">${n}</button>${pat}<span class="grow"></span>${bx}<span class="cnt${miss ? (off > 0 ? ' hi' : ' lo') : ''}"${miss ? ` title="${off > 0 ? off + ' over' : -off + ' under'} the ${f.target}-syllable target"` : ''}>${cnt} syl${miss ? ` <b>${off > 0 ? '+' : '−'}${Math.abs(off)}</b>` : ''}</span><button class="icon-btn bm" data-a="bar-menu" data-n="${n}" aria-label="Bar ${n} options">${icon('more')}</button>`,
       line: v.text ? lineHTML(v.text, color, mk, v) : '<span class="ph-t2">Tap a step to write</span>',
       grid: range(N).map((k) => {
         const raw = (row.cells[k] || '').trim();
@@ -1133,11 +1133,122 @@ function Editor(id) {
   dock.addEventListener('touchmove', onChipTouch, { passive: false });
   dock.addEventListener('click', swallowClick, true);
 
+  // ----- drag a bar by its ≡: drop it between any two bars, in any section (one Undo) -----
+  const bd = { row: null, el: null, ghost: null, mark: null, sy: 0, y: 0, dy: 0, on: false, slot: null, raf: 0, frame: 0 };
+  box.addEventListener('pointerdown', (e) => {
+    const g = e.target.closest('.bgrip');
+    if (!g || e.button > 0) return;
+    e.preventDefault();
+    const el = g.closest('.blk.bar');
+    Object.assign(bd, { row: rows[rowOf(el)], el, sy: e.clientY, y: e.clientY, on: false, slot: null });
+  });
+  /** Where a dragged bar can land: before any bar, after a label (a section's start), after a section's last bar. */
+  function barSlots() {
+    const out = [];
+    for (const b of box.querySelectorAll('.blk[data-r]')) {
+      const r = +b.dataset.r, x = rows[r];
+      if (!x || x.type === 'blank') continue;
+      const rc = b.getBoundingClientRect();
+      if (x.type === 'label') { out.push({ y: rc.bottom + 2, ref: x, before: false }); continue; }
+      out.push({ y: rc.top - 2, ref: x, before: true });
+      let n = r + 1;
+      while (n < rows.length && rows[n].type === 'blank') n++;
+      if (n >= rows.length || rows[n].type === 'label') out.push({ y: rc.bottom + 2, ref: x, before: false });
+    }
+    return out;
+  }
+  function bdPlace() {
+    bd.frame = 0;
+    if (!bd.on) return;
+    bd.ghost.style.transform = `translateY(${bd.y - bd.dy}px)`;
+    let best = null;
+    for (const s of barSlots()) if (!best || Math.abs(s.y - bd.y) < Math.abs(best.y - bd.y)) best = s;
+    bd.slot = best;
+    const still = !best || best.ref === bd.row || bdIndex() === rows.indexOf(bd.row);
+    bd.mark.hidden = still;
+    if (best && !still) {
+      const br = box.getBoundingClientRect();
+      Object.assign(bd.mark.style, { left: `${br.left}px`, width: `${br.width}px`, transform: `translateY(${best.y - 2}px)` });
+    }
+  }
+  /** The row index the dragged bar would end up at. */
+  function bdIndex() {
+    const s = bd.slot, next = rows.filter((x) => x !== bd.row);
+    const at = next.indexOf(s.ref);
+    return s.before ? at : at + 1;
+  }
+  const bdScroll = () => {
+    bd.raf = 0;
+    if (!bd.on) return;
+    const top = gs.getBoundingClientRect().top > 0 ? gs.getBoundingClientRect().top + 40 : 140, bot = dockTop() - 40;
+    const v = bd.y < top ? -(top - bd.y) : bd.y > bot ? bd.y - bot : 0;
+    if (!v) return;
+    window.scrollBy(0, Math.max(-22, Math.min(22, v / 2.5)));
+    bdPlace();
+    bd.raf = requestAnimationFrame(bdScroll);
+  };
+  function bdStart() {
+    bd.on = true;
+    dragEnd(false);
+    const rc = bd.el.getBoundingClientRect();
+    bd.dy = bd.sy - rc.top;
+    bd.ghost = bd.el.cloneNode(true);
+    bd.ghost.classList.add('bghost');
+    bd.ghost.removeAttribute('data-r');
+    Object.assign(bd.ghost.style, { left: `${rc.left}px`, width: `${rc.width}px` });
+    bd.mark = document.createElement('div');
+    bd.mark.className = 'bdrop';
+    document.body.append(bd.ghost, bd.mark);
+    bd.el.classList.add('bdragged');
+    document.body.classList.add('bar-dragging');
+    buzz(10);
+  }
+  const onBarDragMove = (e) => {
+    if (!bd.row) return;
+    bd.y = e.clientY;
+    if (!bd.on) { if (Math.abs(bd.y - bd.sy) < 5) return; bdStart(); }
+    e.preventDefault();
+    if (!bd.frame) bd.frame = requestAnimationFrame(bdPlace);
+    if (!bd.raf) bd.raf = requestAnimationFrame(bdScroll);
+  };
+  const onBarDragUp = (e) => {
+    if (!bd.row) return;
+    const { row, on } = bd;
+    bd.row = null;
+    if (!on) return;
+    bd.on = false;
+    cancelAnimationFrame(bd.frame); cancelAnimationFrame(bd.raf);
+    bd.frame = bd.raf = 0;
+    if (e.type === 'pointerup') { bd.y = e.clientY; bd.on = true; bdPlace(); bd.on = false; }
+    bd.ghost.remove(); bd.mark.remove();
+    bd.el.classList.remove('bdragged');
+    document.body.classList.remove('bar-dragging');
+    drag.suppress = true;
+    setTimeout(() => { drag.suppress = false; }, 300);
+    if (e.type !== 'pointerup' || !bd.slot || bd.slot.ref === row) return;
+    const at = bdIndex();
+    if (at === rows.indexOf(row)) return;
+    const was = secName(rows.indexOf(row));
+    const next = rows.filter((x) => x !== row);
+    next.splice(at, 0, row);
+    if (!applyOrder(next, row)) return;
+    sound('slot');
+    const now = secName(rows.indexOf(row));
+    toast(now !== was && now ? `Bar moved into ${now}` : 'Bar moved', { label: 'Undo', fn: undo });
+  };
+  /** The section a row is in (its label's text), or ''. */
+  const secName = (r) => { for (let x = r; x >= 0; x--) if (rows[x].type === 'label') return rows[x].text; return ''; };
+  document.addEventListener('pointermove', onBarDragMove, { passive: false });
+  document.addEventListener('pointerup', onBarDragUp);
+  document.addEventListener('pointercancel', onBarDragUp);
+  const onBarKey = (e) => { if (e.key === 'Escape' && bd.on) onBarDragUp({ type: 'pointercancel' }); };
+  document.addEventListener('keydown', onBarKey);
+
   // ----- swipe a bar: left to delete, right to duplicate (Undo in the message) -----
   const sw = { el: null, x0: 0, y0: 0, dx: 0, on: false, dead: false, armed: false };
   box.addEventListener('touchstart', (e) => {
     const b = e.target.closest('.blk.bar');
-    if (!b || e.touches.length > 1) { sw.el = null; return; }
+    if (!b || e.touches.length > 1 || e.target.closest('.bgrip')) { sw.el = null; return; }
     Object.assign(sw, { el: b, x0: e.touches[0].clientX, y0: e.touches[0].clientY, dx: 0, on: false, dead: false, armed: false });
   }, { passive: true });
   box.addEventListener('touchmove', (e) => {
@@ -2333,6 +2444,11 @@ function Editor(id) {
     document.removeEventListener('keydown', onUndoKey);
     document.removeEventListener('pointermove', onDragMove);
     document.removeEventListener('pointerup', onDragUp);
+    document.removeEventListener('pointermove', onBarDragMove);
+    document.removeEventListener('pointerup', onBarDragUp);
+    document.removeEventListener('pointercancel', onBarDragUp);
+    document.removeEventListener('keydown', onBarKey);
+    if (bd.ghost) { bd.ghost.remove(); bd.mark.remove(); document.body.classList.remove('bar-dragging'); }
     document.removeEventListener('pointercancel', onDragUp);
     dock.removeEventListener('pointerdown', onChipDown);
     dock.removeEventListener('touchmove', onChipTouch);
