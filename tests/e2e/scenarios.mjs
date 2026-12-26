@@ -1321,7 +1321,7 @@ export default [
       assert.ok(r.rhymeCell);
       assert.equal(r.rhymeTitle, 'The rhyme');
       assert.equal(r.rhymeMsg, 'Step 13: one stressed syllable');
-      assert.deepEqual(r.rhymeModes, ['Rhymes with “dawn”', 'A new sound']);
+      assert.deepEqual(r.rhymeModes, ['Rhymes with “dawn” aw', 'A new sound']);
       assert.equal(r.rhymePut, 'gone');
       assert.ok(r.offeredSong, 'a phrase from the song’s own bars fits beat 1');
       assert.equal(r.ok1, '✓ Fits: w S w');
@@ -1346,6 +1346,50 @@ export default [
       assert.equal(r.secTitle, 'Write by template');
       assert.equal(r.secShapes.length, 4);
       assert.ok(r.secShapes.every((x) => x === 'S···S···S···R···'));
+    },
+  },
+
+  {
+    name: 'vowel sounds: the strip and the Rhymes panel show the sound you rhyme on, near rhymes their own, a Vowels tab of same-vowel words',
+    async run() {
+      const { sleep, bars, barRow, until } = E2E;
+      await E2E.songWith('Vowels', [barRow('I stay up till dawn'), barRow('')]);
+      const out = {};
+      // on the word "dawn": the strip says its sound
+      const cells = bars()[0].querySelectorAll('.cell');
+      [...cells].filter((c) => c.textContent.trim()).pop().click(); await sleep(300);
+      bars()[1].querySelectorAll('.cell')[0].click(); await sleep(600);
+      out.stripHead = (await until(() => document.querySelector('#strip [data-a="rhymes-open"] .vw'), 5000))?.textContent;
+      // the Rhymes panel, for dawn
+      E2E.dock(/Rhymes/).click(); await sleep(400);
+      const q = document.querySelector('#rq'); q.value = 'dawn'; q.dispatchEvent(new Event('input')); await sleep(100);
+      document.querySelector('#rf').dispatchEvent(new Event('submit', { cancelable: true }));
+      await until(() => !document.querySelector('#rres .loading') || /Nothing/.test(document.querySelector('#rres').textContent), 15000);
+      out.tabs = [...document.querySelectorAll('#rk button')].map((b) => b.textContent);
+      out.head = document.querySelector('#rres .vw-h')?.textContent;
+      out.perfectTags = document.querySelectorAll('#rres .chip .vw').length;
+      document.querySelector('#rk [data-k="near"]').click();
+      await until(() => document.querySelector('#rres .vw-h') && !document.querySelector('#rres .loading'), 15000); await sleep(200);
+      const near = [...document.querySelectorAll('#rres .chip')];
+      out.nearTagged = near.length === 0 || near.every((c) => c.querySelector('.vw') || !FP.syl.sound(c.dataset.w));
+      document.querySelector('#rk [data-k="vowel"]').click();
+      await until(() => document.querySelector('#rres .vw-h') && !document.querySelector('#rres .loading'), 15000); await sleep(200);
+      out.vowelHead = document.querySelector('#rres .vw-h')?.textContent;
+      out.vowelWords = [...document.querySelectorAll('#rres .chip')].map((c) => c.dataset.w);
+      out.talk = out.vowelWords.includes('talk') && out.vowelWords.includes('call');
+      out.noPerfect = !out.vowelWords.some((w) => ['yawn', 'gone', 'fawn', 'lawn', 'drawn'].includes(w));
+      return out;
+    },
+    check(r, assert) {
+      assert.equal(r.stripHead, 'aw');
+      assert.deepEqual(r.tabs, ['Perfect', 'Near', 'Vowels', 'Multis', 'Sounds']);
+      assert.equal(r.head, 'dawn · vowel sound aw');
+      assert.equal(r.perfectTags, 0, 'perfect rhymes all share it: no tags');
+      assert.ok(r.nearTagged, 'near rhymes show their own vowel sound');
+      assert.equal(r.vowelHead, 'dawn · vowel sound aw — the same vowels, other consonants');
+      assert.ok(r.vowelWords.length >= 3, r.vowelWords.join());
+      assert.ok(r.talk, r.vowelWords.join());
+      assert.ok(r.noPerfect, 'perfect rhymes stay in Perfect');
     },
   },
 
@@ -2563,7 +2607,7 @@ export default [
       out.strip = { first: chips[0]?.textContent.replace(/\d+$/, ''), br: chips[0]?.classList.contains('br'), pick };
       // the Rhymes panel: "On your brief" first
       dock(/Rhymes/).click(); await sleep(800);
-      out.panel = { head: document.querySelector('#rres .grp-h')?.textContent, words: [...document.querySelectorAll('#rres .grp:first-child .chip')].map((c) => c.textContent) };
+      out.panel = { head: document.querySelector('#rres .grp-h')?.textContent, words: [...(document.querySelector('#rres .grp')?.querySelectorAll('.chip') || [])].map((c) => c.textContent) };
       // the Words panel: the brief's words
       dock(/Words/).click(); await sleep(500);
       out.words = [...document.querySelectorAll('#brw .chip')].map((c) => c.textContent);

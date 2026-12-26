@@ -195,6 +195,62 @@ mic bike like strike hype type`.split(/\s+/);
     return { list: out.slice(0, 60).map(({ word, n }) => ({ word, n })), source };
   }
 
+  // ---------- vowel matches: the same vowel sounds, other consonants (dawn → talk, lost, call) ----------
+  /** Words with each vowel sound and different endings: their rhymes are that vowel's other words. */
+  const SEEDS = {
+    AA: 'hot stop lock job god bomb rob', AE: 'back cat man bad cash have last', AH: 'love cut run much gun stuck club',
+    AO: 'talk call lost thought cause dog song off', AW: 'down out house loud now mouth', AY: 'night time mind life ride like eyes',
+    EH: 'bed check get best then well friend', EY: 'day made take game rain face wait', IH: 'hit sick win still kid lift quick',
+    IY: 'see keep need street dream feel peace', OW: 'go home road cold hope soul slow', OY: 'boy choice join noise',
+    UH: 'good book push foot could', UW: 'blue move food soon truth cool choose', ER: 'word first burn heard earth girl hurt',
+    AAR: 'car heart dark hard star smart', AOR: 'more door born force sport storm', EHR: 'care air there chair stairs',
+    IHR: 'near fear clear beard years', AYR: 'fire higher tired hired', UHR: 'tour sure pure',
+  };
+  /**
+   * Words whose vowels, from their stressed syllable on, are the word's own — the assonance that
+   * rides along with rhymes. Perfect rhymes are left to the rhymes; these are the other words.
+   * Returns { list: [{ word, n }], sound: "aw", source }.
+   */
+  async function vowels(word, { quick = false } = {}) {
+    const w = FP.syl.clean(word).replace(/'/g, '');
+    if (!w) return { list: [], sound: '', source: 'none' };
+    // from a pronunciation: each vowel, and whether an R follows it ("more": M AO1 R)
+    const sylsR = (x, pron) => {
+      if (!pron) return null;
+      const ph = pron.split(' ');
+      return ph.map((p, i) => (/\d$/.test(p) ? { v: p.slice(0, -1), s: +p.slice(-1) === 1 ? 1 : 0, r: ph[i + 1] === 'R' } : null)).filter(Boolean);
+    };
+    const tailOfWord = (x, pron) => FP.syl.vowelTail(x, sylsR(x, pron) || undefined);
+    let mine = tailOfWord(w), source = 'offline';
+    const perfect = new Set();
+    const cand = new Map(); // word → { tail, freq }
+    const add = (x, pron, fr, min = 0.5) => {
+      if (!good(x) || x.includes(' ') || x === w || cand.has(x) || (fr != null && fr < min)) return;
+      cand.set(x, { tail: tailOfWord(x, pron), freq: fr ?? 20 });
+    };
+    try {
+      const me = await dm({ sp: w, md: 'r', max: 1 });
+      if (me[0] && me[0].word === w && pronOf(me[0])) mine = tailOfWord(w, pronOf(me[0]));
+      const res = await Promise.all([{ rel_nry: w }, { sl: w }, { rel_rhy: w }].map((q) => dm({ ...q, md: 'rf', max: 200 })));
+      res[2].forEach((r) => perfect.add(r.word)); // the dictionary's rhymes: those are the rhymes' job
+      res.flat().forEach((r) => add(r.word, pronOf(r), freqOf(r)));
+      source = 'online';
+      // one vowel to match: the rhymes of words that have it with other endings (talk → walk, chalk)
+      if (!quick && mine.length === 1 && SEEDS[mine[0]]) {
+        const more = await Promise.all(SEEDS[mine[0]].split(' ').filter((x) => x !== w).map((x) => dm({ rel_rhy: x, md: 'rf', max: 60 }).catch(() => [])));
+        more.flat().forEach((r) => add(r.word, pronOf(r), freqOf(r), 2)); // common words only: not "kong" or "saul"
+      }
+    } catch (e) { /* offline: the pool and your words */ }
+    if (mine.length === 1 && SEEDS[mine[0]]) SEEDS[mine[0]].split(' ').forEach((x) => add(x, null, 50));
+    const yours = (corpus().toLowerCase().replace(/’/g, "'").match(/[a-z']{2,}/g) || []).map(FP.syl.clean);
+    [...POOL, ...yours].forEach((x) => add(x));
+    const same = (a) => a.length === mine.length && a.every((v, i) => v === mine[i]);
+    const k = keyOf(w);
+    const list = [...cand].filter(([x, c]) => same(c.tail) && !perfect.has(x) && keyOf(x) !== k && !(x.startsWith(w) && x.length - w.length <= 2) && !(w.startsWith(x) && w.length - x.length <= 2))
+      .sort((a, b) => b[1].freq - a[1].freq).slice(0, 80).map(([x]) => ({ word: x, n: FP.syl.count(x) }));
+    return { list, sound: FP.syl.vowelText(mine), source };
+  }
+
   async function associate(seed) {
     const s = String(seed).trim().toLowerCase();
     if (!s) return { groups: [], source: 'none' };
@@ -221,6 +277,7 @@ mic bike like strike hype type`.split(/\s+/);
   FP.words = {
     rhymes,
     multis,
+    vowels,
     associate,
     themes: Object.keys(THEMES),
     /** The built-in word pool and every word you've written: for words of a given shape. */

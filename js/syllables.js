@@ -263,7 +263,7 @@
     if (last && /^(to|do)$/.test(p)) return 'UW'; // in-to, on-to, un-do
     if (last && !only && /ery$/.test(p)) return 'IY'; // ev-ery
     const rules = [
-      [/igh/, 'AY'], [/(oo|ew|ue|ui)/, 'UW'], [/ow$/, only && OW_SHORT.has(p) ? 'AW' : 'OW'], [/(ou|ow)/, 'AW'], [/(oi|oy)/, 'OY'],
+      [/(eigh|aigh)/, 'EY'], [/igh/, 'AY'], [/(alk|all|alt|aught|ought)/, 'AO'], [/[^aeiou]ire$/, 'AY'], [/(oo|ew|ue|ui)/, 'UW'], [/ow$/, only && OW_SHORT.has(p) ? 'AW' : 'OW'], [/(ou|ow)/, 'AW'], [/(oi|oy)/, 'OY'],
       [/(ee|ea|ie(?!s?$))/, 'IY'], [/ey$/, only ? 'EY' : 'IY'], [/(ai|ay|ei)/, 'EY'], [/(oa|oe)/, 'OW'], [/(au|aw)/, 'AO'],
       [/^[^aeiou]*o$/, 'OW'], [/are$/, 'EH'], [/ar/, 'AA'], [/(er|ir|ur)/, 'ER'], [/or/, last && !only ? 'ER' : 'AO'], [/ies?$/, 'AY'],
     ];
@@ -519,6 +519,39 @@
     return 'H:' + heurKey(w);
   }
 
+  /** Vowel sounds as you'd write them to say them (ARPAbet → "aw", "ee"…), each with a word that has it. */
+  const VOWEL_NAMES = {
+    AA: ['ah', 'father'], AE: ['a', 'cat'], AH: ['uh', 'cup'], AO: ['aw', 'dawn'], AW: ['ow', 'now'], AY: ['eye', 'my'],
+    EH: ['eh', 'bed'], ER: ['er', 'word'], EY: ['ay', 'day'], IH: ['ih', 'sit'], IY: ['ee', 'see'], OW: ['oh', 'go'],
+    OY: ['oy', 'boy'], UH: ['oo’', 'book'], UW: ['oo', 'blue'],
+    // a vowel before an R is a sound of its own: "more" doesn't ride with "dawn"
+    AAR: ['ar', 'car'], AOR: ['or', 'more'], OWR: ['or', 'more'], EHR: ['air', 'care'], EYR: ['air', 'care'], AER: ['air', 'care'],
+    IHR: ['eer', 'near'], IYR: ['eer', 'near'], UHR: ['oor', 'tour'], UWR: ['oor', 'tour'], AYR: ['ire', 'fire'], AWR: ['our', 'hour'], AHR: ['er', 'word'],
+  };
+  /** The same sound, one spelling: "OWR" and "AOR" are both "or". */
+  const vowelSame = (v) => ({ OWR: 'AOR', EYR: 'EHR', AER: 'EHR', IYR: 'IHR', UWR: 'UHR', AHR: 'ER' }[v] || v);
+  /**
+   * A word's vowel sounds from its last stressed syllable to its end — what a rhyme or a vowel match
+   * lines up ("city" → IH IY, "more" → AOR). syls may carry r (a vowel before an R, from a
+   * pronunciation); otherwise an "r" after the vowel in the spelling says so.
+   */
+  function vowelTail(word, syls) {
+    const ss = syls || analyzeLine(String(word || '')).tokens.filter((t) => t.word).flatMap((t) => t.syls);
+    if (!ss.length) return [];
+    let i = ss.length - 1;
+    while (i > 0 && ss[i].s !== 1) i--;
+    if (ss[i].s !== 1) i = ss.length - 1;
+    return ss.slice(i).filter((s) => s.v).map((s) => vowelSame(s.v !== 'ER' && (s.r != null ? s.r : s.t && /[aeiouy]r/i.test(s.t)) ? `${s.v}R` : s.v));
+  }
+  /** Vowel sounds as readable text: "aw", "ih·ee". */
+  const vowelText = (vs) => vs.map((v) => (VOWEL_NAMES[v] || [v.toLowerCase()])[0]).join('·');
+  /** A word's vowel sound, readable ("dawn" → "aw", "city" → "ih·ee"). */
+  const sound = (word, n) => {
+    if (!n) return vowelText(vowelTail(word));
+    const ss = analyzeLine(String(word || '')).tokens.filter((t) => t.word).flatMap((t) => t.syls);
+    return vowelText(ss.slice(-n).map((s) => s.v).filter(Boolean));
+  };
+
   /** The vowel sound of the rhyming syllable, used for near/slant rhymes offline. */
   function vowelKey(word) {
     const k = rhymeKey(word);
@@ -538,6 +571,10 @@
     stats,
     rhymeKey,
     vowelKey,
+    vowelTail,
+    vowelText,
+    sound,
+    VOWEL_NAMES,
     heurCount,
     /** The rhyme key from spelling alone — to compare two words when only one has its dictionary sound yet. */
     offlineKey: (word) => { const w = clean(word).replace(/'/g, ''); return w ? 'H:' + heurKey(w) : ''; },

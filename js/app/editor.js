@@ -2279,7 +2279,7 @@ function Editor(id) {
       title: 'The rhyme',
       cls: 'tpl-sheet',
       html: `<p class="msg">Step ${want.k + 1}: ${want.pattern === 'S' ? 'one stressed syllable' : `${want.pattern.length} syllables, stressed on the first`}. Decide what the bar says, then pick the word that says it.</p>
-        ${prev ? `<div class="seg wide" id="rmode"><button data-m="same">Rhymes with “${esc(prev.word)}”</button><button data-m="new">A new sound</button></div>${prev.run >= 4 ? `<p class="hint">${prev.run} bars on this sound — switch it here if you like. The rhyme stays on the same step.</p>` : ''}` : ''}
+        ${prev ? `<div class="seg wide" id="rmode"><button data-m="same">Rhymes with “${esc(prev.word)}” <i class="vw">${esc(syl.sound(prev.word))}</i></button><button data-m="new">A new sound</button></div>${prev.run >= 4 ? `<p class="hint">${prev.run} bars on this sound — switch it here if you like. The rhyme stays on the same step.</p>` : ''}` : ''}
         <form class="search sm" id="rtf">${icon('pen', 'sm')}<input id="rtq" placeholder="Or type the word" autocomplete="off" autocapitalize="off" aria-label="Rhyme word"></form>
         <div class="chips" id="rtl"><span class="hint-t">…</span></div>`,
     });
@@ -2290,8 +2290,8 @@ function Editor(id) {
       list.innerHTML = '<span class="hint-t">…</span>';
       let cands = [];
       if (mode === 'same' && prev) {
-        const [p, n] = await Promise.all([words.rhymes(prev.word, 'perfect'), words.rhymes(prev.word, 'near')]);
-        cands = [...p.list, ...n.list].map((x) => x.word);
+        const [p, n, vw] = await Promise.all([words.rhymes(prev.word, 'perfect'), words.rhymes(prev.word, 'near'), words.vowels(prev.word)]);
+        cands = [...p.list, ...n.list, ...vw.list].map((x) => x.word);
       } else {
         cands = [...bw, ...words.pool()];
       }
@@ -2300,7 +2300,8 @@ function Editor(id) {
       let out = cands.filter((w) => w && !w.includes(' ') && !seen.has(w.toLowerCase()) && seen.add(w.toLowerCase()) && TPL.wordFits(w, want.pattern));
       const on = (w) => bw.has(w.toLowerCase().replace(/[’']/g, ''));
       out = [...out.filter(on), ...out.filter((w) => !on(w))].slice(0, 48);
-      list.innerHTML = out.length ? out.map((w) => `<button class="chip sm${on(w) ? ' br' : ''}" data-w="${esc(w)}">${esc(w)}</button>`).join('') : `<span class="hint-t">Nothing that fits ${want.pattern === 'S' ? 'one stressed syllable' : 'the shape'} — type one</span>`;
+      const mine = prev && mode === 'same' ? syl.sound(prev.word) : '';
+      list.innerHTML = out.length ? out.map((w) => { const s = syl.sound(w); return `<button class="chip sm${on(w) ? ' br' : ''}" data-w="${esc(w)}">${esc(w)}${s ? `<i class="vw${s === mine ? ' same' : ''}">${esc(s)}</i>` : ''}</button>`; }).join('') : `<span class="hint-t">Nothing that fits ${want.pattern === 'S' ? 'one stressed syllable' : 'the shape'} — type one</span>`;
     }
     sh.el.addEventListener('click', (e) => {
       const m = e.target.closest('[data-m]');
@@ -2605,7 +2606,8 @@ function Editor(id) {
     const smallChips = weak ? FP.tpl.SMALL.map((x) => `<button class="chip sm sw" data-a="ins" data-w="${esc(x)}" title="A little word for a weak slot">${esc(x)}</button>`).join('') : '';
     const bankChips = smallChips + banked.map((x) => `<button class="chip sm bkc" data-a="bkins" data-id="${x.b.id}" title="From your bar bank${x.why.length ? ` — ${esc(x.why.join(', '))}` : ''}">${icon('bank', 'sm')}${esc(x.b.text)}</button>`).join('');
     if (!w) { stripEl.innerHTML = `${modeBtn}${bankChips}${bankChips ? '' : '<span class="hint-t">Rhymes show up here as you write</span>'}`; return; }
-    const head = `${modeBtn}<button class="strip-mode" data-a="rhymes-open" aria-label="More rhymes for ${esc(w)}"><small>for</small>${esc(w)}</button>${bankChips}`;
+    const snd = syl.sound(w);
+    const head = `${modeBtn}<button class="strip-mode" data-a="rhymes-open" aria-label="More rhymes for ${esc(w)}"><small>for</small>${esc(w)}${snd ? `<i class="vw">${esc(snd)}</i>` : ''}</button>${bankChips}`;
     const my = ++stripReq;
     stripEl.innerHTML = `${head}<span class="hint-t">…</span>`;
     const r = await words.rhymes(w, 'perfect');
@@ -2618,6 +2620,12 @@ function Editor(id) {
       ? list.map((x) => `<button class="chip sm${onBrief(x) ? ' br' : ''}" data-a="ins" data-w="${esc(x.word)}"${onBrief(x) ? ' title="On your brief"' : ''}>${esc(x.word)}<sup>${x.n}</sup></button>`).join('')
       : '<span class="hint-t">No perfect rhymes — tap the word for near rhymes</span>');
     stripEl.scrollLeft = 0;
+    // then words with the same vowel sound: the assonance that rides along with a rhyme
+    const vw = await words.vowels(w, { quick: true });
+    if (my !== stripReq || E === null || !vw.list.length) return;
+    const have = new Set(list.map((x) => x.word.toLowerCase()));
+    const more = vw.list.filter((x) => !have.has(x.word.toLowerCase())).slice(0, 16);
+    if (more.length) stripEl.insertAdjacentHTML('beforeend', `<span class="strip-sep" title="Same vowel sound, other consonants">same vowel <i class="vw">${esc(vw.sound)}</i></span>${more.map((x) => `<button class="chip sm as" data-a="ins" data-w="${esc(x.word)}">${esc(x.word)}<sup>${x.n}</sup></button>`).join('')}`);
   }
   VA['strip-mode'] = () => { stripMode = S.stripMode = stripMode === 'rhymes' ? 'bank' : 'rhymes'; updateStrip(true); };
   VA.bkins = (el) => { const b = bankBar(el.dataset.id); if (b && cur) insertFromBank(cur.r, b, { fit: S.settings.bankFit !== false }); };
@@ -2673,7 +2681,7 @@ function Editor(id) {
   function PRhymes() {
     if (rhy.follow && !rhy.q) rhy.q = followed();
     panel.innerHTML = `<div class="ph"><form class="search sm grow" id="rf">${icon('search', 'sm')}<input id="rq" value="${esc(rhy.q)}" placeholder="Rhymes for…" autocomplete="off" autocapitalize="off" enterkeyhint="search" aria-label="Word to rhyme"></form>${closeBtn}</div>
-      <div class="seg wide" id="rk">${[['perfect', 'Perfect'], ['near', 'Near'], ['multi', 'Multis'], ['sound', 'Sounds']].map(([k, l]) => `<button type="button" data-k="${k}" class="${rhy.kind === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+      <div class="seg wide" id="rk">${[['perfect', 'Perfect'], ['near', 'Near'], ['vowel', 'Vowels'], ['multi', 'Multis'], ['sound', 'Sounds']].map(([k, l]) => `<button type="button" data-k="${k}" class="${rhy.kind === k ? 'on' : ''}">${l}</button>`).join('')}</div>
       <div id="rres"></div>`;
     const rq = $('#rq');
     let t = 0;
@@ -2708,17 +2716,21 @@ function Editor(id) {
     if (!w) { $('#rres').innerHTML = '<div class="loading">Write a line, or type a word above.</div>'; return; }
     const my = ++rhy.req;
     $('#rres').innerHTML = '<div class="loading">Finding rhymes…</div>';
-    const r = rhy.kind === 'multi' ? await words.multis(w) : await words.rhymes(w, rhy.kind);
+    const r = rhy.kind === 'multi' ? await words.multis(w) : rhy.kind === 'vowel' ? await words.vowels(w) : await words.rhymes(w, rhy.kind);
     const res = $('#rres');
     if (my !== rhy.req || !res) return;
-    if (!r.list.length) { res.innerHTML = `<div class="loading">${rhy.kind === 'multi' && syl.count(w) < 2 ? 'Multis rhyme over two or three syllables — type a phrase like “pen tight”.' : `Nothing found for “${esc(w)}”.${rhy.kind === 'perfect' ? ' Try Near.' : ''}`}</div>`; return; }
+    // the sound you're rhyming on; words that don't share it (near rhymes, sounds-like, multis) show theirs
+    const multi = rhy.kind === 'multi', mine = multi ? syl.sound(w, Math.min(3, syl.count(w))) : syl.sound(w.split(/\s+/).pop());
+    const head = mine ? `<p class="vw-h"><b>${esc(w)}</b> · vowel sound <i class="vw">${esc(mine)}</i>${rhy.kind === 'vowel' ? ' — the same vowels, other consonants' : ''}</p>` : '';
+    const tag = (x) => { if (rhy.kind === 'perfect' || rhy.kind === 'vowel') return ''; const s = multi ? syl.sound(x.word, x.n) : syl.sound(x.word); return s ? `<i class="vw${s === mine ? ' same' : ''}">${esc(s)}</i>` : ''; };
+    if (!r.list.length) { res.innerHTML = head + `<div class="loading">${rhy.kind === 'multi' && syl.count(w) < 2 ? 'Multis rhyme over two or three syllables — type a phrase like “pen tight”.' : `Nothing found for “${esc(w)}”.${rhy.kind === 'perfect' ? ' Try Near or Vowels.' : ''}`}</div>`; return; }
     const by = {};
     r.list.forEach((x) => { (by[x.n] = by[x.n] || []).push(x); });
     const bw = briefSet(f), onBrief = (x) => bw.has(x.word.toLowerCase().replace(/[’']/g, ''));
     const briefHits = bw.size ? r.list.filter(onBrief) : [];
-    res.innerHTML = (briefHits.length ? `<div class="grp"><div class="grp-h">On your brief</div><div class="chips">${briefHits.map((x) => `<button class="chip sm br ${bankHas(x.word) ? 'pinned' : ''}" data-w="${esc(x.word)}">${esc(x.word)}</button>`).join('')}</div></div>` : '')
+    res.innerHTML = head + (briefHits.length ? `<div class="grp"><div class="grp-h">On your brief</div><div class="chips">${briefHits.map((x) => `<button class="chip sm br ${bankHas(x.word) ? 'pinned' : ''}" data-w="${esc(x.word)}">${esc(x.word)}${tag(x)}</button>`).join('')}</div></div>` : '')
       + Object.keys(by).sort((a, b) => a - b).map((n) =>
-      `<div class="grp"><div class="grp-h">${plural(+n, 'syllable')}</div><div class="chips">${by[n].map((x) => `<button class="chip sm ${bankHas(x.word) ? 'pinned' : ''}${onBrief(x) ? ' br' : ''}" data-w="${esc(x.word)}">${esc(x.word)}</button>`).join('')}</div></div>`).join('')
+      `<div class="grp"><div class="grp-h">${plural(+n, 'syllable')}</div><div class="chips">${by[n].map((x) => `<button class="chip sm ${bankHas(x.word) ? 'pinned' : ''}${onBrief(x) ? ' br' : ''}" data-w="${esc(x.word)}">${esc(x.word)}${tag(x)}</button>`).join('')}</div></div>`).join('')
       + `<p class="src">Tap to insert · hold to save it${r.source === 'offline' ? ' · offline suggestions' : ''}</p>`;
   }
 
