@@ -1399,3 +1399,61 @@ html:root[data-style="occult"] body {
 .bdrop { position: fixed; top: 0; z-index: 61; height: 4px; border-radius: 2px; background: var(--accent); box-shadow: 0 0 12px var(--glow); pointer-events: none; }
 .bdrop[hidden] { display: none; }
 body.bar-dragging, body.bar-dragging * { cursor: grabbing !important; -webkit-user-select: none; user-select: none; }
+
+/* ---------- templates: S w R · on the steps — template, rhyme first, fill by shape ---------- */
+.cell .gh { position: absolute; inset: 0; display: grid; place-items: center; font: 700 calc(13px * var(--cz, 1)) var(--mono); color: color-mix(in srgb, var(--muted) 45%, transparent); pointer-events: none; }
+.cell.tS .gh { color: color-mix(in srgb, var(--accent) 55%, transparent); }
+.cell.tR { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--r2) 60%, transparent); }
+.cell.tR .gh { color: var(--r2); }
+.cell.tr:not(.act) { background: color-mix(in srgb, var(--surface-2) 55%, transparent); }
+.cell.tmiss:not(.act) { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--r0) 85%, transparent); }
+.cell.inr:not(.act) .ct { text-decoration: underline dotted color-mix(in srgb, var(--r4) 90%, transparent); text-underline-offset: 3px; text-decoration-thickness: 2px; }
+.bx .tp { color: var(--accent); }
+.bx .tp.off, .bx .er { color: var(--r0); }
+.blk.label .rch { flex: none; font: 700 11px var(--mono); letter-spacing: 0.04em; color: var(--faint); }
+.blk.label .rch b { font-weight: 700; }
+.blk.label .rch b:nth-child(odd) { color: var(--muted); }
+.lg.inl { width: 12px; height: 2px; border-bottom: 2px dotted var(--r4); border-radius: 0; margin-left: 0; vertical-align: 3px; }
+
+.tstrip { --n: 16; display: inline-grid; grid-template-columns: repeat(var(--n), 1fr); gap: 1px; width: 132px; flex: none; }
+.tstrip i { display: grid; place-items: center; height: 18px; border-radius: 3px; background: var(--surface-2); font-style: normal; }
+.tstrip i.b { margin-left: 3px; }
+.tstrip i:first-child { margin-left: 0; }
+.tstrip b { font: 700 9px var(--mono); color: var(--muted); }
+.tstrip i.tS b { color: var(--accent); }
+.tstrip i.tR { background: color-mix(in srgb, var(--r2) 22%, var(--surface-2)); }
+.tstrip i.tR b { color: var(--r2); }
+.tstrip i.tr { background: transparent; box-shadow: inset 0 0 0 1px var(--line); }
+.tstrip.big { display: grid; width: 100%; gap: 2px; margin: 4px 0 8px; }
+.tstrip.big i { height: auto; min-height: 46px; padding: 4px 0; grid-template-rows: auto 1fr; align-content: start; }
+.tstrip.big i.b { margin-left: 4px; }
+.tstrip.big i:first-child { margin-left: 0; }
+.tstrip.big b { font-size: 11px; }
+.tstrip.big span { font-size: 10px; color: var(--text); writing-mode: vertical-rl; transform: rotate(180deg); max-height: 52px; overflow: hidden; white-space: nowrap; }
+.tstrip i.x { box-shadow: inset 0 0 0 2px var(--r0); }
+
+.tpl-sheet .msg { font-size: 13px; }
+.tpl-i { display: flex; align-items: center; gap: 2px; border-bottom: 1px solid var(--line); }
+.tpl-i .menu-i { border-bottom: 0; flex-wrap: wrap; gap: 4px 12px; padding: 8px 4px; }
+.tpl-i .menu-i span { flex: 1; min-width: 100px; }
+.tpl-i .menu-i small { flex-basis: 100%; padding-left: 144px; margin-top: -4px; }
+.tpl-own { padding: 10px 12px; margin-bottom: 8px; border-radius: 12px; background: var(--surface-2); }
+.tpl-own .tstrip { width: 100%; margin: 6px 0 10px; }
+.tpl-acts, .bld-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.bld-acts { margin: 12px 0; }
+.bld-st { margin: 0 0 6px; font-size: 13px; color: var(--muted); }
+.bld-st .ok { color: var(--r1); }
+.bld-st .bad { color: var(--r0); }
+.bld .menu-i.bb { gap: 10px; }
+.bld .bb-n { flex: none !important; width: 52px; font-size: 13px; color: var(--muted); }
+.bld .bb code { flex: none; font: 600 12px var(--mono); color: var(--accent); }
+.bld .bb-t { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: right; font-size: 14px; }
+.bld .bb-t i { color: var(--faint); }
+.tpl-sheet .sheet-b > .tstrip:first-child { width: 100%; margin-bottom: 10px; }
+.tpl-sheet .chips { margin: 6px 0 4px; }
+.tpl-sheet .chip .x { margin-left: 6px; color: var(--faint); }
+.tpl-sheet .hint { margin: 6px 0 10px; text-align: left; }
+.tpl-sheet .search + .hint { min-height: 18px; margin-top: 4px; }
+.chip.sw { color: var(--muted); border-style: dashed; }
+.bld .menu-i.brh { flex-wrap: wrap; gap: 2px 14px; padding: 10px 4px; }
+.bld .menu-i.brh small { flex-basis: 100%; padding-left: 38px; }

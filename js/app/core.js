@@ -55,6 +55,8 @@ const S = {
   settings: { id: 'settings', theme: 'dark', online: true, bpm: 90, timeSig: '4/4', accent: true, recBeat: true, recWords: true, recClick: false, beatClick: false },
   cur: null, caret: {}, cell: {}, panel: null, stripMode: 'rhymes', assoc: {}, lex: null,
   flows: [], // saved bar rhythms (kv 'flows')
+  templates: [], // saved stress shapes to write into (kv 'templates')
+  phrases: [], // phrases filed by their stress shape (kv 'phrases')
   bars: [], // the bar bank (store 'bars')
   reps: { id: 'reps', days: {}, start: null }, // bars written per day, for the rule of 100 (kv 'reps')
   jump: null, // { id, r }: open that song at that line (from search)
@@ -740,7 +742,7 @@ async function protectStorage() {
     persisted = (await navigator.storage.persisted()) || (await navigator.storage.persist());
   } catch (e) { /* not supported */ }
 }
-const backupData = () => ({ app: 'FlowPad', version: 1, exported: new Date().toISOString(), projects: S.projects, folders: S.folders, files: S.files, patterns: S.patterns, bars: S.bars, reps: S.reps });
+const backupData = () => ({ app: 'FlowPad', version: 1, exported: new Date().toISOString(), projects: S.projects, folders: S.folders, files: S.files, patterns: S.patterns, bars: S.bars, reps: S.reps, flows: S.flows, templates: S.templates, phrases: S.phrases });
 const backupDay = () => new Date().toISOString().slice(0, 10);
 function backedUp() {
   S.settings.lastBackup = Date.now();
@@ -806,6 +808,11 @@ async function restoreBackup(fl) {
   const n = (data.files || []).length, audio = files ? (data.beats || []).length + (data.recordings || []).length : 0;
   if (!(await confirmBox({ title: 'Restore this backup?', message: `${plural(n, 'song')}${audio ? ` and ${(audio === 1 ? '1 beat or take' : `${audio} beats and takes`)}` : ''} will be added. Songs that are already here are updated to the backup.`, ok: 'Restore' }))) return false;
   for (const s of ['projects', 'folders', 'files', 'patterns', 'bars']) for (const o of data[s] || []) await db.put(s, o);
+  // saved rhythms, templates and phrases: added to yours (the same one once)
+  for (const k of ['flows', 'templates', 'phrases']) {
+    const have = new Set(S[k].map((x) => x.id)), add = (data[k] || []).filter((x) => x && !have.has(x.id));
+    if (add.length) { S[k] = [...S[k], ...add]; await db.put('kv', { id: k, list: S[k] }); }
+  }
   if (data.reps && data.reps.days) {
     // bars written per day: the higher count of the two for each day, the earlier start
     const days = { ...S.reps.days };

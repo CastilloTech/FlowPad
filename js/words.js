@@ -223,6 +223,8 @@ mic bike like strike hype type`.split(/\s+/);
     multis,
     associate,
     themes: Object.keys(THEMES),
+    /** The built-in word pool and every word you've written: for words of a given shape. */
+    pool: () => [...new Set([...POOL, ...(corpus().toLowerCase().replace(/’/g, "'").match(/[a-z']{2,}/g) || []).map(FP.syl.clean)])].filter(Boolean),
     setCorpus(fn) { corpus = fn; },
   };
 })();

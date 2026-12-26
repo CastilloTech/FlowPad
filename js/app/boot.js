@@ -28,6 +28,8 @@ async function load() {
   const st = kv.find((x) => x.id === 'settings');
   const fl = kv.find((x) => x.id === 'flows');
   S.flows = fl ? fl.list : [];
+  S.templates = (kv.find((x) => x.id === 'templates') || {}).list || [];
+  S.phrases = (kv.find((x) => x.id === 'phrases') || {}).list || [];
   const rp = kv.find((x) => x.id === 'reps');
   S.reps = rp && rp.days ? rp : { id: 'reps', days: {}, start: null };
   S.bars = await db.all('bars');

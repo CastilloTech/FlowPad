@@ -43,7 +43,7 @@
   const FUNC = new Set(('a an the and but or nor so yet if of to in on at by for from with as ' +
     'is am are was were be been its it my your our their his her him them me us we you i he she ' +
     'they this that than then do does did have has had can could would should will shall may ' +
-    'might must just im ima youre theyre were thats its dont aint gon na ta to').split(' '));
+    'might must just im ima youre theyre were thats its dont aint gon na ta to till til').split(' '));
 
   const clean = (w) => String(w).toLowerCase().replace(/’/g, "'").replace(/[^a-z']/g, '').replace(/^'+|'+$/g, '');
 

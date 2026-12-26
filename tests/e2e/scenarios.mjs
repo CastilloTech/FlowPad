@@ -352,7 +352,7 @@ export default [
       document.querySelector('[data-a="slayout"]').click(); await sleep(300);
       out.offer = document.querySelector('.sheet .msg')?.textContent;
       document.querySelector('.sheet [data-a="go"]').click(); await sleep(600);
-      out.labels = [...document.querySelectorAll('.blk.label')].map((l) => l.textContent).join(' | ');
+      out.labels = [...document.querySelectorAll('.blk.label')].map((l) => l.querySelector('.lb-t').textContent).join(' | ');
       // the song's bars (a run of empty ones shows folded, as one row)
       const songBars = () => S.cur.sheet.filter((x) => x.type === 'bar').length;
       out.bars = songBars();
@@ -592,10 +592,10 @@ export default [
       document.querySelector('[data-a="hvhere"]').click(); await sleep(300);
       document.querySelector('.sheet form').requestSubmit(); await sleep(500);
       out.toast = document.querySelector('#toast').textContent;
-      const labels = [...document.querySelectorAll('.blk.label')].map((l) => l.textContent);
+      const labels = [...document.querySelectorAll('.blk.label')].map((l) => l.querySelector('.lb-t').textContent);
       out.sectionLines = bars().slice(-2).map((b) => b.querySelector('.bline').textContent.replace(/·/g, '').toLowerCase());
       // and from a section's menu: the same lines into a new song
-      [...document.querySelectorAll('.blk.label')].find((l) => l.textContent === 'Flow 1').click(); await sleep(300);
+      [...document.querySelectorAll('.blk.label')].find((l) => l.querySelector('.lb-t').textContent === 'Flow 1').click(); await sleep(300);
       menu(/^More…/).click(); await sleep(300); // the rarer section actions
       menu(/^Harvest lines/).click(); await sleep(300);
       document.querySelectorAll('.hv-l')[0].click(); await sleep(50);
@@ -1206,6 +1206,150 @@ export default [
   },
 
   {
+    name: 'template, rhyme, fill: a bar’s stress shape held for 4 bars, rhyme slot first, beats filled by shape, checks, phrases, a variation',
+    async run() {
+      const { sleep, bars, barRow, menu, until } = E2E;
+      const METHOD = ['for-', 'get-', 'ting', '', 'sleep', 'I', 'stay', '', 'up', 'till', 'it’s', '', 'dawn', '', '', ''];
+      await E2E.songWith('Dawn', [{ type: 'label', text: 'Verse' }, { type: 'bar', cells: METHOD, pat: null }, barRow(''), barRow('')]);
+      const out = {};
+      const sheetH = () => document.querySelector('.sheet-wrap.open:last-child .sheet-h h2')?.textContent;
+      const top = () => [...document.querySelectorAll('.sheet-wrap.open')].pop();
+      const click = async (sel, root) => { (root || top()).querySelector(sel).click(); await sleep(350); };
+      const cellsOf = (i) => S.cur.sheet.filter((x) => x.type === 'bar')[i].cells;
+      // bar 1 → Template… → its own shape
+      bars()[0].querySelector('[data-a="bar-menu"]').click(); await sleep(300);
+      out.menuItem = !!menu(/^Template…/);
+      menu(/^Template…/).click(); await sleep(400);
+      out.tplTitle = sheetH();
+      out.own = top().querySelector('.tpl-own .tstrip').getAttribute('aria-label');
+      out.starters = [...top().querySelectorAll('.tpl-i .menu-i > span:not(.tstrip)')].map((x) => x.textContent).slice(0, 3);
+      await click('[data-a="tuse"]');
+      out.toast = document.querySelector('#toast').textContent;
+      out.shapes = S.cur.sheet.filter((x) => x.type === 'bar').map((x) => x.shape || '');
+      out.buildTitle = sheetH();
+      out.buildStatus = top().querySelector('.bld-st').textContent;
+      out.chip1 = bars()[0].querySelector('.bx .tp')?.textContent;
+      // next bar: an empty templated bar, opened on its rhyme slot, ghost letters on its steps
+      await click('[data-a="bnext"]');
+      out.buildTitle2 = sheetH();
+      out.cursorOnRhyme = document.querySelector('.blk.bar.cur .cell.act')?.dataset.k;
+      out.ghosts = bars()[1].querySelectorAll('.cell .gh').length;
+      out.rhymeCell = bars()[1].querySelectorAll('.cell')[12].className.includes('tR');
+      // the rhyme slot: what it wants, then a word typed in
+      await click('[data-a="brhyme"]');
+      out.rhymeTitle = sheetH();
+      out.rhymeMsg = top().querySelector('.msg').textContent.slice(0, 30);
+      out.rhymeModes = [...top().querySelectorAll('#rmode button')].map((b) => b.textContent);
+      top().querySelector('#rtq').value = 'gone';
+      top().querySelector('#rtf').dispatchEvent(new Event('submit', { cancelable: true })); await sleep(400);
+      out.rhymePut = cellsOf(1)[12];
+      // beat by beat: a phrase from this song offered for beat 1, typed phrases checked
+      const beat = async (b, phrase) => {
+        await click(`[data-a="bbeat"][data-b="${b}"]`);
+        const s = top(), q = s.querySelector('#bpq');
+        const offered = [...s.querySelectorAll('[data-p]')].map((x) => x.dataset.p);
+        q.value = phrase; q.dispatchEvent(new Event('input')); await sleep(50);
+        const ok = s.querySelector('#bpok').textContent;
+        s.querySelector('#bpf').dispatchEvent(new Event('submit', { cancelable: true })); await sleep(400);
+        return { offered, ok };
+      };
+      const b1 = await beat(0, 'remember');
+      out.offeredSong = b1.offered.includes('forgetting');
+      out.ok1 = b1.ok;
+      await click('[data-a="bbeat"][data-b="1"]');
+      const q2 = top().querySelector('#bpq'); q2.value = 'the night'; q2.dispatchEvent(new Event('input')); await sleep(50);
+      out.bad2 = top().querySelector('#bpok').textContent;
+      top().querySelector('[data-close]').click(); await sleep(300);
+      await beat(1, 'night I ride');
+      await beat(2, 'out till the');
+      out.bar2 = cellsOf(1).map((c) => c || '.').join(' ');
+      out.buildStatus2 = top().querySelector('.bld-st').textContent;
+      out.chip2 = bars()[1].querySelector('.bx .tp')?.textContent;
+      // phrases saved from the bar, filed by shape
+      await click('[data-a="bsave"]');
+      out.saveToast = document.querySelector('#toast').textContent;
+      out.phrases = S.phrases.map((p) => `${p.text}:${p.shape}`);
+      // inner rhyme spots, from the builder
+      await click('[data-a="binner"]');
+      out.inner = bars()[0].querySelectorAll('.cell.inr').length;
+      // Template… → vary it for the next block
+      await click('[data-a="btpl"]');
+      out.vars = [...top().querySelectorAll('[data-tv]')].length;
+      top().querySelector('[data-tv="0"]').click(); await sleep(500);
+      out.varToast = document.querySelector('#toast').textContent;
+      out.shapes2 = S.cur.sheet.filter((x) => x.type === 'bar').map((x) => (x.shape ? x.shape.slice(0, 4) : '-'));
+      document.querySelectorAll('.sheet-wrap.open [data-close]').forEach((b) => b.click()); await sleep(400);
+      // a stress on a weak slot: marked, and counted in the chip; little words on an empty weak slot
+      bars()[2].querySelectorAll('.cell')[0].click(); await sleep(200);
+      await E2E.type('night'); await sleep(400);
+      out.miss = bars()[2].querySelectorAll('.cell.tmiss').length;
+      out.chip3 = bars()[2].querySelector('.bx .tp')?.textContent;
+      bars()[2].querySelectorAll('.cell')[2].click(); await sleep(400);
+      out.small = [...document.querySelectorAll('.strip .chip.sw')].map((c) => c.textContent).slice(0, 4);
+      out.noRhyme = !!bars()[2].querySelector('.bx .er');
+      out.chain = document.querySelector('.blk.label .rch')?.textContent || '';
+      // the chip sheet says what's off and opens the builder
+      bars()[2].querySelector('.bx').click(); await sleep(350);
+      out.info = [...top().querySelectorAll('.bi-t')].map((x) => x.textContent);
+      top().querySelector('[data-a="bi-build"]').click(); await sleep(400);
+      out.fromInfo = sheetH();
+      document.querySelectorAll('.sheet-wrap.open [data-close]').forEach((b) => b.click()); await sleep(300);
+      // a section by template: blocks of 4, every other one a variation
+      await E2E.songWith('Hook first', [{ type: 'label', text: 'Hook' }, barRow('')]);
+      document.querySelector('.blk.label').click(); await sleep(300);
+      menu(/^Write by template/).click(); await sleep(400);
+      out.secTitle = sheetH();
+      const onBeat = [...top().querySelectorAll('[data-ti]')].find((b) => /On the beat/.test(b.textContent));
+      top().querySelector('#thold').checked = true;
+      onBeat.click(); await sleep(500);
+      out.secShapes = S.cur.sheet.filter((x) => x.type === 'bar').map((x) => x.shape);
+      return out;
+    },
+    check(r, assert) {
+      assert.ok(r.menuItem);
+      assert.equal(r.tplTitle, 'Template');
+      assert.equal(r.own, 'w S w · | S w S · | S w w · | R · · ·');
+      assert.deepEqual(r.starters, ['Pickup and land', 'On the beat', 'Talking']);
+      assert.equal(r.toast, 'Template on bars 1–4 · rhyme firstUndo');
+      assert.deepEqual(r.shapes, ['wSw·SwS·Sww·R···', 'wSw·SwS·Sww·R···', 'wSw·SwS·Sww·R···', 'wSw·SwS·Sww·R···'], 'held for a 4-bar block (a bar added)');
+      assert.equal(r.buildTitle, 'Build bar 1');
+      assert.equal(r.buildStatus, '✓ On the template');
+      assert.equal(r.chip1, '✓ · 1/4');
+      assert.equal(r.buildTitle2, 'Build bar 2');
+      assert.equal(r.cursorOnRhyme, '12', 'rhyme first');
+      assert.equal(r.ghosts, 10);
+      assert.ok(r.rhymeCell);
+      assert.equal(r.rhymeTitle, 'The rhyme');
+      assert.equal(r.rhymeMsg, 'Step 13: one stressed syllable');
+      assert.deepEqual(r.rhymeModes, ['Rhymes with “dawn”', 'A new sound']);
+      assert.equal(r.rhymePut, 'gone');
+      assert.ok(r.offeredSong, 'a phrase from the song’s own bars fits beat 1');
+      assert.equal(r.ok1, '✓ Fits: w S w');
+      assert.equal(r.bad2, '✗ w S doesn’t fit S w S ·');
+      assert.equal(r.bar2, 're- mem- ber . night I ride . out till the . gone . . .');
+      assert.equal(r.buildStatus2, '✓ On the template');
+      assert.equal(r.chip2, '✓ · 2/4');
+      assert.equal(r.saveToast, '4 phrases saved, filed by shape');
+      assert.deepEqual(r.phrases, ['remember:wSw·', 'night I ride:SwS·', 'out till the:Sww·', 'gone:S···']);
+      assert.ok(r.inner > 0, 'stressed steps that could take an inner rhyme are marked');
+      assert.ok(r.vars >= 2);
+      assert.equal(r.varToast, 'Template on bars 5–8 · rhyme firstUndo');
+      assert.deepEqual(r.shapes2.slice(0, 4), ['wSw·', 'wSw·', 'wSw·', 'wSw·']);
+      assert.equal(r.shapes2.length, 8);
+      assert.equal(r.miss, 1);
+      assert.equal(r.chip3, '1 off · 3/4');
+      assert.deepEqual(r.small, ['the', 'I', 'to', 'it’s']);
+      assert.ok(r.noRhyme, 'a templated bar that rhymes with neither neighbour is flagged');
+      assert.ok(/^[A-Z]+$/.test(r.chain) && r.chain.length >= 3, `the section shows its rhyme chain (${r.chain})`);
+      assert.ok(r.info.includes('1 step off the template') && r.info.includes('No end rhyme'), r.info.join(' | '));
+      assert.equal(r.fromInfo, 'Build bar 3');
+      assert.equal(r.secTitle, 'Write by template');
+      assert.equal(r.secShapes.length, 4);
+      assert.ok(r.secShapes.every((x) => x === 'S···S···S···R···'));
+    },
+  },
+
+  {
     name: 'headphone delay: tapping 150 ms after the clicks measures about 150 ms, and it\'s used',
     audio: true,
     async run() {
@@ -1276,7 +1420,7 @@ export default [
       assert.equal(r.applied, 'Late · · · night, · · · pen · · · tight, city lights glow · · ·');
       assert.match(r.toast, /“On the beat” appliedUndo/);
       assert.ok(r.undone.startsWith('Late'), r.undone);
-      assert.deepEqual(r.barMenu, ['Rhythm…', 'Move…', 'Punch in from here…', 'Insert bar above', 'Insert bar below', 'Clear bar', 'Move to bar bank', 'Delete bar']);
+      assert.deepEqual(r.barMenu, ['Rhythm…', 'Template…', 'Move…', 'Punch in from here…', 'Insert bar above', 'Insert bar below', 'Clear bar', 'Move to bar bank', 'Delete bar']);
       assert.deepEqual(r.flows.slice(0, 4), ['Spread evenly', 'One syllable per step', 'Fit to the beat', 'My flow']);
       assert.ok(r.flows.includes('Straight 8ths'));
     },

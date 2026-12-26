@@ -1461,16 +1461,24 @@ function editorAudio(ed) {
     R.cells.forEach((c, k) => { if (c.trim()) audio.blipAt(t + (k / N) * barDur, v.cls[k] === 's1'); });
   }
 
-  /** Hear one bar: twice over its drums (or a click), its words as blips, the playhead on it. */
-  function hearBar(r) {
+  /** A bar's template as blips: its stresses and rhyme loud, its weak slots soft. */
+  function shapeBlips(ri, t, barDur) {
+    const sh = rows[ri] && rows[ri].shape;
+    if (sh) sh.split('').forEach((c, k) => { if (c !== '·') audio.blipAt(t + (k / sh.length) * barDur, c === 'S' || c === 'R'); });
+  }
+  /**
+   * Hear one bar: twice over its drums (or a click), its words as blips, the playhead on it.
+   * mode 'vs': your bar, then its template, twice — to hear if it rides the same rhythm.
+   */
+  function hearBar(r, mode = 'bar') {
     stopPlayer();
     if (T.drums || T.click) { T.drums = T.click = false; updateTransportUI(); }
     const cfg = transportCfg(true), N = rows[r].cells.length;
     audio.play({
-      ...cfg, kind: 'bar', bars: 2, loop: false, beat: null,
+      ...cfg, kind: 'bar', bars: mode === 'vs' ? 4 : 2, loop: false, beat: null,
       click: !cfg.getBar, // an imported beat with the drums off: a click keeps the time
       getBar: cfg.getBar ? () => barSteps(f, r) : null,
-      words: (b, t, barDur) => blipsFor(r, t, barDur),
+      words: (b, t, barDur) => (mode === 'vs' && b % 2 ? shapeBlips(r, t, barDur) : blipsFor(r, t, barDur)),
       onStep: (b, k) => { if (b >= 0) showStep(r, Math.floor((k * N) / 16)); },
       onStop: () => clearNow(),
     });

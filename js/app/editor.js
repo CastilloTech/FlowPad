@@ -311,7 +311,7 @@ function Editor(id) {
    */
   function rowParts(row, i, n, v, color, mk) {
     if (row.type === 'blank') return { kind: 'blank', html: '' };
-    if (row.type === 'label') return { kind: 'label', html: `<span class="lb-t">${esc(row.text)}${row.link ? ` <span class="lnk">${icon('loop', 'sm')}linked</span>` : ''}</span><span class="lb-more" aria-hidden="true">${icon('more', 'sm')}</span>` };
+    if (row.type === 'label') return { kind: 'label', html: `<span class="lb-t">${esc(row.text)}${row.link ? ` <span class="lnk">${icon('loop', 'sm')}linked</span>` : ''}</span>${chainNow.get(i) ? `<span class="rch" title="End rhymes, a letter a sound">${chainNow.get(i).replace(/(.)\1*/g, '<b>$&</b>')}</span>` : ''}<span class="lb-more" aria-hidden="true">${icon('more', 'sm')}</span>` };
     const beatOff = f.track && !f.track.drums; // an imported beat replaces the drum patterns: its own drums show
     const steps = beatOff ? hitsFor(n - 1) : barSteps(f, i);
     const N = row.cells.length; // 16, or 12 / 24 for triplets
@@ -322,15 +322,21 @@ function Editor(id) {
       for (let x = a; x < z; x++) if (ts.some((t) => steps[t] && steps[t][x])) return true;
       return false;
     };
-    const pk = S.settings.pocket ? pocketOf(i, v, n) : null;
-    const rep = repNow.get(i) || 1;
+    const shp = row.shape && row.shape.length === N ? row.shape : null;
+    const tc = shp ? FP.tpl.check(shp, row.cells, v.cls) : null, tmiss = new Set(tc ? tc.miss.map((m) => m.k) : []);
+    const blk = shp ? blockNow.get(i) || 1 : 0, er = shp ? endNow.get(i) : null, ins = innerNow.get(i);
+    const pk = S.settings.pocket && !shp ? pocketOf(i, v, n) : null;
+    const rep = shp ? 1 : repNow.get(i) || 1;
     // grid, guide, repeated cadence, pocket misses: one quiet chip that explains itself when tapped
     const flags = [];
     if (N !== 16) flags.push(`<span class="gtag">${N === 12 ? 'triplets' : 'fast triplets'}</span>`);
     if (row.guide) flags.push('<span class="gtag guide">guide</span>');
     if (rep >= 3) flags.push(`<span class="rp">≡${rep}</span>`);
     if (pk && pk.off.length) flags.push(`<span class="pk">${pk.inPocket}/${pk.stressed}</span>`);
-    const bx = flags.length ? `<button class="bx${rep >= 3 || (pk && pk.off.length) ? ' warn' : ''}" data-a="bar-info" data-n="${n}" aria-label="About bar ${n}">${flags.join('')}</button>` : '';
+    if (shp) flags.push(`<span class="tp${tc && tc.miss.length ? ' off' : ''}">${!tc ? 'S w R' : tc.miss.length ? `${tc.miss.length} off` : tc.todo.length ? `${tc.todo.length} to go` : '✓'}${blk > 4 ? ' · vary?' : ` · ${blk}/4`}</span>`);
+    if (er && er.miss) flags.push('<span class="er">no rhyme</span>');
+    const twarn = (tc && tc.miss.length) || blk > 4 || (er && er.miss);
+    const bx = flags.length ? `<button class="bx${rep >= 3 || (pk && pk.off.length) || twarn ? ' warn' : ''}" data-a="bar-info" data-n="${n}" aria-label="About bar ${n}">${flags.join('')}</button>` : '';
     const cnt = syl.lineCount(v.text);
     // more than one syllable off the song's target: marked (+3 over, −2 under)
     const off = f.target && cnt ? cnt - f.target : 0, miss = Math.abs(off) > 1;
@@ -348,7 +354,8 @@ function Editor(id) {
         const raw = (row.cells[k] || '').trim();
         const cont = /\S-$/.test(raw), shown0 = cont ? raw.slice(0, -1) : raw;
         const fs = raw ? fitSize(raw, v.cls[k], room, base) : 0;
-        return `<div class="cell ${k % (N / 4) === 0 ? 'b' : ''}${pk && pk.off.includes(k) ? ' offp' : ''}${row.guide && row.guide.includes(k) ? ' slot' : ''}" data-a="cell" data-k="${k}"><span class="dr">${has(k, 'kick') ? '<i class="k"></i>' : ''}${has(k, 'snare', 'clap') ? '<i class="s"></i>' : ''}${has(k, 'hat', 'open') ? '<i class="h"></i>' : ''}</span><span class="ct ${v.cls[k]}"${fs ? ` style="font-size:${fs}px"` : ''}>${esc(shown0)}${cont ? '<i class="hy">-</i>' : ''}</span></div>`;
+        const sc = shp ? shp[k] : '';
+        return `<div class="cell ${k % (N / 4) === 0 ? 'b' : ''}${pk && pk.off.includes(k) ? ' offp' : ''}${row.guide && row.guide.includes(k) ? ' slot' : ''}${sc ? ` t${sc === '·' ? 'r' : sc}` : ''}${tmiss.has(k) ? ' tmiss' : ''}${ins && ins.has(k) ? ' inr' : ''}" data-a="cell" data-k="${k}">${sc && !raw && sc !== '·' ? `<span class="gh">${sc}</span>` : ''}<span class="dr">${has(k, 'kick') ? '<i class="k"></i>' : ''}${has(k, 'snare', 'clap') ? '<i class="s"></i>' : ''}${has(k, 'hat', 'open') ? '<i class="h"></i>' : ''}</span><span class="ct ${v.cls[k]}"${fs ? ` style="font-size:${fs}px"` : ''}>${esc(shown0)}${cont ? '<i class="hy">-</i>' : ''}</span></div>`;
       }).join(''),
     };
   }
@@ -394,6 +401,7 @@ function Editor(id) {
     rooms = new Map();
     const views = rows.map((r) => (r.type === 'bar' ? barView(r.cells) : null));
     repNow = cadenceRepeats();
+    ({ ends: endNow, chainsOf: chainNow, inner: innerNow, blocks: blockNow } = rhymeMaps());
     const families = rhymeFamilies(views);
     const marks = chainMarks(views);
     let n = 0, total = 0;
@@ -450,9 +458,9 @@ function Editor(id) {
       for (let x = a + 1; x <= z; x++) parts[x] = { kind: 'hid', html: '' };
     };
     for (let i = 0; i < rows.length; i++) {
-      if (!isEmptyRow(i) || unfolded.has(rows[i])) continue;
+      if (!isEmptyRow(i) || unfolded.has(rows[i]) || rows[i].shape) continue;
       let j = i;
-      while (j + 1 < rows.length && isEmptyRow(j + 1) && !unfolded.has(rows[j + 1])) j++;
+      while (j + 1 < rows.length && isEmptyRow(j + 1) && !unfolded.has(rows[j + 1]) && !rows[j + 1].shape) j++;
       // the bar you're on, and the one after it, always show
       if (cur && cur.r >= i && cur.r <= j) { fold(i, cur.r - 1); fold(cur.r + 2, j); } else fold(i, j);
       i = j;
@@ -1338,7 +1346,8 @@ function Editor(id) {
   VA['bar-go'] = (el) => {
     const r = rowOf(el), g = rows[r].guide, lf = lastFilled(r);
     // a guided bar opens at its next empty slot
-    activate(r, g ? (g.find((k) => k > lf) ?? g[g.length - 1]) : Math.min(lastStep(r), lf + 1));
+    const rf = rhymeFirst(r);
+    activate(r, rf >= 0 && lf < 0 ? rf : g ? (g.find((k) => k > lf) ?? g[g.length - 1]) : Math.min(lastStep(r), lf + 1));
   };
   VA['add-bar'] = () => activate(insertBar(rows.length), 0);
   VA['add-sec'] = async () => {
@@ -1364,6 +1373,7 @@ function Editor(id) {
       items: [
         { label: 'Rehearse', icon: 'loop', hint: 'Loop it over the beat, words lit as you go', onClick: () => { let z = r; while (z + 1 < rows.length && rows[z + 1].type !== 'label') z++; rehearse(r + 1, z, rows[r].text); } },
         { label: 'Write in Flow', icon: 'pen', hint: 'Over the beat, without stopping — each line into its next empty bar', onClick: () => openFlow(r) },
+        { label: 'Write by template', icon: 'sparkle', hint: 'A stress shape on every bar, rhyme first, filled a beat at a time', onClick: () => { let b = r + 1; while (b < rows.length && rows[b].type === 'blank') b++; if (!isBarRow(b)) b = insertBar(r + 1); templateSheet(b, { section: true }); } },
         { label: 'Record this section', icon: 'mic', hint: 'A count-in, then just its bars over the beat — a take of its own', onClick: () => { let z = r; while (z + 1 < rows.length && rows[z + 1].type !== 'label') z++; recordSection(r + 1, z, rows[r].text); } },
         ...(S.bars.length ? [{ label: 'Fill…', icon: 'bank', hint: 'From your bar bank: its empty bars in one go, or the best fit for a bar', onClick: () => fillMenu(r) }] : []),
         ...(secRows(r).some((y) => y.type === 'bar' && y.cells.some((c) => c.trim())) ? [{ label: 'Repeat it, linked', icon: 'copy', hint: 'A copy at the end of the song that stays the same as this one', onClick: () => { const at = repeatLinked(r); const b = blkEl(at); if (b) b.scrollIntoView({ block: 'start', behavior: 'smooth' }); toast(`${rows[r].text} repeated and linked`, { label: 'Undo', fn: undo }); } }] : []),
@@ -1393,6 +1403,8 @@ function Editor(id) {
       items: [
         ...(S.bars.length ? [{ label: 'Fill…', icon: 'bank', hint: row.cells.some((c) => c.trim()) ? 'A banked bar below this one' : 'The banked bars that fit here, or its whole section', onClick: () => fillMenu(r) }] : []),
         { label: 'Rhythm…', icon: 'flow', hint: 'Cadences, triplets, mumble or tap one in', onClick: () => rhythmSheet(r) },
+        row.shape ? { label: 'Build by template', icon: 'sparkle', hint: 'Rhyme first, then fill it a beat at a time', onClick: () => buildSheet(r) }
+          : { label: 'Template…', icon: 'sparkle', hint: 'Its stress shape to write into — this bar’s, or one of yours', onClick: () => templateSheet(r) },
         { label: 'Move…', icon: 'order', hint: 'Up, down, into another section — or rearrange the whole song', onClick: () => rearrange(row) },
         ...(row.cells.some((c) => c.trim()) ? [{ label: 'Punch in from here…', icon: 'mic', hint: 'Re-record just these bars — the song’s take keeps the rest', onClick: () => punchSheet(r) }] : []),
         { label: 'Insert bar above', icon: 'plus', onClick: () => { if (cur && cur.r >= r) cur.r++; insertBar(r); activate(r, 0); } },
@@ -1888,6 +1900,13 @@ function Editor(id) {
     if (N !== 16) items.push(['gtag', GRID_NAMES[N], N === 12 ? '12 steps: every beat split in three, the rolling triplet flow.' : '24 steps: every 8th split in three, for fast stuttering flows.', 'Change the grid', 'rhythm']);
     if (R.guide) items.push(['gtag guide', 'Guide', `${plural(R.guide.length, 'slot')} from a cadence you tapped in. Each word you type lands in the next one.`, 'Clear the guide', 'unguide']);
     if (rep >= 3) items.push(['rp', `Same cadence ×${rep}`, `This bar has the rhythm of the ${plural(rep - 1, 'bar')} before it. Switching it up keeps a verse moving.`, 'Pick another cadence', 'rhythm']);
+    if (R.shape) {
+      const tc = FP.tpl.check(R.shape, R.cells, v.cls), blk = blockNow.get(r) || 1, er = endNow.get(r);
+      items.push(['tp', tc && tc.miss.length ? `${plural(tc.miss.length, 'step')} off the template` : 'Template', tc && tc.miss.length ? `${tc.miss.slice(0, 3).map((m) => missText(m)).join('; ')}. Stresses and the rhyme land on their steps; weak syllables can flex.` : `${FP.tpl.pretty(R.shape)}. ${tc ? 'Every stress and the rhyme on their steps.' : 'Rhyme first, then fill it a beat at a time.'}`, 'Build this bar', 'build']);
+      if (blk > 4) items.push(['tp', `Same template ×${blk}`, 'Hold a cadence for a 4-bar block, then vary it — the rhyme stays on the same step.', 'Vary it', 'tpl']);
+      if (er && er.miss) items.push(['er', 'No end rhyme', 'Its last word rhymes with neither bar beside it. End rhymes are required; internal ones are a bonus.', 'Pick the rhyme', 'rhyme']);
+      else if (er && er.run >= 4) items.push(['er', `${er.run} bars on this sound`, 'The rhyme sound can change every 2–4 bars — the next bar can switch. Same step, new sound.', 'Hear vs template', 'vs']);
+    }
     if (pk && pk.off.length) items.push(['pk', `${pk.inPocket} of ${pk.stressed} in the pocket`, `${plural(pk.off.length, 'stressed syllable')} ${pk.off.length === 1 ? 'lands' : 'land'} between the 8ths and off the kick and snare (wavy underline). On the beat hits harder; off it sounds lazier. Your call.`, 'Hear this bar', 'hear']);
     const sh = sheet({
       title: `Bar ${el.dataset.n}`,
@@ -1896,6 +1915,10 @@ function Editor(id) {
         'bi-rhythm': () => { sh.close(); rhythmSheet(r); },
         'bi-unguide': () => { sh.close(); delete rows[r].guide; commit(); toast('Guide cleared', { label: 'Undo', fn: undo }); },
         'bi-hear': () => { sh.close(); hearBar(r); },
+        'bi-build': () => { sh.close(); buildSheet(r); },
+        'bi-tpl': () => { sh.close(); templateSheet(r); },
+        'bi-rhyme': () => { sh.close(); rhymeSheet(r); },
+        'bi-vs': () => { sh.close(); hearBar(r, 'vs'); },
       },
     });
   };
@@ -1996,7 +2019,7 @@ function Editor(id) {
       if (g) {
         // switch the grid: every syllable keeps its moment in the bar
         const n = +g.dataset.g, [a, z] = range0();
-        for (let i = a; i <= z; i++) { rows[i].cells = SH.regrid(rows[i].cells, n); if (rows[i].guide) delete rows[i].guide; }
+        for (let i = a; i <= z; i++) { rows[i].cells = SH.regrid(rows[i].cells, n); if (rows[i].guide) delete rows[i].guide; if (rows[i].shape && rows[i].shape.length !== n) delete rows[i].shape; }
         sh.close();
         commit();
         toast(`${z > a ? 'Section' : 'Bar'} on ${GRID_NAMES[n].toLowerCase()}`, { label: 'Undo', fn: undo });
@@ -2028,6 +2051,397 @@ function Editor(id) {
       toast(`“${fl.name}” applied`, { label: 'Undo', fn: undo });
     });
   }
+  // ---------------- templates: a bar's stress shape — template, rhyme first, fill by shape ----------------
+  const TPL = FP.tpl;
+  const keepTemplates = () => db.put('kv', { id: 'templates', list: S.templates });
+  const keepPhrases = () => db.put('kv', { id: 'phrases', list: S.phrases });
+  /** A shape as a strip of letters, a beat apart; with a bar's syllables under it, and its misses marked. */
+  function tplStrip(shape, cells, miss) {
+    const bad = new Set((miss || []).map((m) => m.k));
+    return `<span class="tstrip${cells ? ' big' : ''}" style="--n:${shape.length}" aria-label="${esc(TPL.pretty(shape))}">${shape.split('').map((c, k) => `<i class="t${c === TPL.REST ? 'r' : c}${k % (shape.length / 4) === 0 ? ' b' : ''}${bad.has(k) ? ' x' : ''}"><b>${c === TPL.REST ? '' : c}</b>${cells ? `<span>${esc((cells[k] || '').trim().replace(/-$/, ''))}</span>` : ''}</i>`).join('')}</span>`;
+  }
+  /** The bar rows of row r's section, in order (blank lines skipped). */
+  const secBars = (r) => {
+    let a = r, z = r;
+    while (a - 1 >= 0 && rows[a - 1].type !== 'label') a--;
+    while (z + 1 < rows.length && rows[z + 1].type !== 'label') z++;
+    const out = [];
+    for (let i = a; i <= z; i++) if (rows[i].type === 'bar') out.push(i);
+    return out;
+  };
+  /** Row r and the next n-1 bars of its section — new bars added at its end when it runs out. */
+  function barsFrom(r, n) {
+    const out = secBars(r).filter((i) => i >= r).slice(0, n);
+    while (out.length < n) {
+      let at = out[out.length - 1] + 1;
+      rows.splice(at, 0, newBarRow());
+      if (cur && cur.r >= at) cur.r++;
+      if (nowLine >= at) nowLine++;
+      out.push(at);
+    }
+    return out;
+  }
+  /** Put a shape on bars (their grid follows the shape: 16 steps, or 12 / 24 for triplets). */
+  function setShape(list, shape) {
+    list.forEach((i) => {
+      const R = rows[i];
+      if (R.cells.length !== shape.length) R.cells = SH.regrid(R.cells, shape.length);
+      R.shape = shape;
+      delete R.guide;
+    });
+  }
+  /** The bar's rhyme slot first: where the cursor goes in an empty templated bar. */
+  const rhymeFirst = (r) => { const w = rows[r].shape && TPL.rhymeWants(rows[r].shape); return w && !rows[r].cells[w.k].trim() ? w.k : -1; };
+
+  /**
+   * Template… for a bar: this bar's own shape, your saved ones, starters and the cadences as
+   * templates (each with a ▶ to hear it). Held for a 4-bar block by default; over a whole section
+   * every other block takes a variation. Then the bar opens on its rhyme slot.
+   */
+  function templateSheet(r, { section = false } = {}) {
+    const R = rows[r], v = barView(R.cells), own = v.text ? TPL.fromBar(R.cells, v.cls) : null;
+    const cads = FLOWS.filter((x) => x.steps.length >= 3).map((x) => ({ id: `c-${x.id}`, name: x.name, note: 'A cadence, with its stresses', shape: TPL.fromSteps(x.steps, x.n || 16) }));
+    const groups = [['Yours', S.templates], ['Starters', TPL.STARTERS], ['From the cadences', cads]].filter(([, l]) => l.length);
+    const all = groups.flatMap(([, l]) => l);
+    const vars = R.shape ? TPL.variations(R.shape) : [];
+    const row = (t, i, kind) => `<div class="tpl-i"><button class="menu-i" data-${kind}="${i}">${tplStrip(t.shape)}<span>${esc(t.name)}</span>${t.note ? `<small>${esc(t.note)}</small>` : ''}</button><button class="icon-btn muted" data-tplay="${esc(t.shape)}" aria-label="Hear ${esc(t.name)}">${icon('play', 'sm')}</button>${t.user ? `<button class="icon-btn muted" data-tdel="${i}" aria-label="Delete ${esc(t.name)}">${icon('x')}</button>` : ''}</div>`;
+    let k = 0;
+    const sh = sheet({
+      title: section ? 'Write by template' : 'Template',
+      cls: 'tpl-sheet',
+      html: `<p class="msg">Stresses (S) and the rhyme (R) land on their steps; weak syllables (w) can flex; rests (·) stay rests.</p>
+        ${own ? `<div class="tpl-own"><div class="lbl">This bar’s shape</div>${tplStrip(own)}<div class="tpl-acts"><button class="btn sm primary" data-a="tuse">Use it</button><button class="btn sm" data-a="tsave">${icon('bank', 'sm')}Save it</button></div></div>` : ''}
+        <label class="set-row"><div><div class="lbl">${section ? 'Every bar of the section' : 'Hold it for 4 bars'}</div><div class="sub">${section ? 'In blocks of 4 — every other block a variation' : 'The same cadence for a block, then vary it'}</div></div><input type="checkbox" class="switch" id="thold" checked></label>
+        ${vars.length ? `<div class="sec-h">Vary it for the next block</div>${vars.map((x, i) => row(x, i, 'tv')).join('')}` : ''}
+        ${groups.map(([h, l]) => `<div class="sec-h">${h}</div>${l.map((t) => row(t, k++, 'ti')).join('')}`).join('')}
+        ${R.shape ? `<button class="btn block" data-a="tclear">${icon('x', 'sm')}Clear this bar’s template</button>` : ''}`,
+      actions: {
+        tuse: () => apply(own),
+        tsave: async () => {
+          const name = await ask({ title: 'Name this template', value: `Template ${S.templates.length + 1}`, ok: 'Save' });
+          if (!name) return;
+          S.templates.unshift({ id: FP.uid(), name, shape: own, user: true });
+          keepTemplates();
+          sh.close();
+          sound('save');
+          toast('Saved — it’s first under Template in any bar’s ⋯ menu');
+        },
+        tclear: () => {
+          sh.close();
+          const s0 = R.shape;
+          for (const i of secBars(r).filter((x) => x >= r)) { if (rows[i].shape !== s0) break; delete rows[i].shape; }
+          commit();
+          toast('Template cleared', { label: 'Undo', fn: undo });
+        },
+      },
+    });
+    sh.el.addEventListener('click', (e) => {
+      const pl = e.target.closest('[data-tplay]');
+      if (pl) { hearShape(pl.dataset.tplay); return; }
+      const del = e.target.closest('[data-tdel]');
+      if (del) { const t = all[+del.dataset.tdel]; S.templates = S.templates.filter((x) => x !== t); keepTemplates(); sh.close(); toast(`Deleted “${t.name}”`); return; }
+      const b = e.target.closest('[data-ti], [data-tv]');
+      if (b) apply(b.dataset.ti != null ? all[+b.dataset.ti].shape : vars[+b.dataset.tv].shape, b.dataset.tv != null);
+    });
+    function apply(shape, vary = false) {
+      const hold = $('#thold', sh.el).checked;
+      sh.close();
+      const target = rows[r];
+      let list;
+      if (section) {
+        // the whole section: blocks of 4, every other one a variation of the template
+        const bars = secBars(r), alt = TPL.variations(shape)[0];
+        if (bars.length % 4) bars.push(...barsFrom(bars[bars.length - 1], 1 + (4 - (bars.length % 4))).slice(1));
+        bars.forEach((i, j) => setShape([i], Math.floor(j / 4) % 2 && alt ? alt.shape : shape));
+        list = bars;
+      } else {
+        // a variation starts the next block: the bar after this block
+        let at = r;
+        if (vary) { const sb = secBars(r); let j = sb.indexOf(r); while (j + 1 < sb.length && rows[sb[j + 1]].shape === R.shape) j++; at = j + 1 < sb.length ? sb[j + 1] : barsFrom(sb[j], 2)[1]; }
+        list = barsFrom(at, hold ? 4 : 1);
+        setShape(list, shape);
+      }
+      const objs = list.map((i) => rows[i]);
+      commit(); // (linked sections may move rows: go by the rows themselves from here)
+      const ns = objs.map((o) => lastPaint.n.get(o)).filter(Boolean);
+      toast(`Template on ${ns.length > 1 ? `bars ${ns[0]}–${ns[ns.length - 1]}` : `bar ${ns[0] || ''}`} · rhyme first`, { label: 'Undo', fn: undo });
+      let first = vary ? objs[0] : target;
+      if (section) first = objs.find((o) => !o.cells.some((c) => c.trim())) || target;
+      if (rows.indexOf(first) >= 0) buildSheet(rows.indexOf(first));
+    }
+  }
+
+  /**
+   * One bar, built by its template: the shape with the bar's syllables under it (misses marked),
+   * its rhyme slot first, then a slot a beat to fill by shape; hear it against the template; on to
+   * the next bar.
+   */
+  function buildSheet(r0) {
+    let row = rows[r0];
+    const sh = sheet({ title: 'Build the bar', cls: 'tpl-sheet build', html: '<div class="bld"></div>' });
+    const box2 = $('.bld', sh.el);
+    const at = () => rows.indexOf(row);
+    function render() {
+      const r = at();
+      if (r < 0 || !row.shape) { sh.close(); return; }
+      const v = barView(row.cells), chk = TPL.check(row.shape, row.cells, v.cls), want = TPL.rhymeWants(row.shape);
+      const end = want ? row.cells.slice(want.k, want.z + 1).join('').replace(/-/g, '').trim() : '';
+      const prev = prevEnd(r);
+      const n = lastPaint.n.get(row) || '';
+      sh.el.querySelector('.sheet-h h2').textContent = `Build bar ${n}`;
+      box2.innerHTML = `${tplStrip(row.shape, row.cells, chk && chk.miss)}
+        <p class="bld-st">${!chk ? 'Rhyme first, then fill a beat at a time.' : chk.fits ? '<b class="ok">✓ On the template</b>' : chk.miss.length ? `<b class="bad">${plural(chk.miss.length, 'step')} off</b> — ${esc(missText(chk.miss[0]))}` : `${plural(chk.todo.length, 'stress slot')} still to go${end ? '' : ', the rhyme first'}`}</p>
+        ${want ? `<button class="menu-i brh" data-a="brhyme">${icon('rhyme')}<span>${end ? `Rhyme: <b>${esc(end)}</b>` : 'Pick the rhyme'}</span><small>Step ${want.k + 1} · ${want.pattern === 'S' ? 'one stressed syllable' : `${want.pattern.length} syllables, stress on the first`}${prev ? ` · rhymes with “${esc(prev.word)}”` : ' · a new sound'}</small></button>` : ''}
+        ${TPL.beats(row.shape).map((b, i) => { const t = beatText(r, b); return `<button class="menu-i bb" data-a="bbeat" data-b="${i}"><span class="bb-n">Beat ${i + 1}</span><code>${esc(b.shape.split('').join(' '))}</code><span class="bb-t">${t ? esc(t) : '<i>empty</i>'}</span></button>`; }).join('')}
+        <div class="bld-acts">
+          <button class="btn sm" data-a="bhear">${icon('play', 'sm')}Template</button>
+          ${v.text ? `<button class="btn sm" data-a="bvs">${icon('play', 'sm')}Mine vs template</button><button class="btn sm" data-a="bsave">${icon('bank', 'sm')}Save phrases</button>` : ''}
+          <button class="btn sm" data-a="binner">${S.settings.inner ? 'Inner rhymes: on' : 'Inner rhymes'}</button>
+          <button class="btn sm" data-a="btpl">Template…</button>
+        </div>
+        <button class="btn primary block" data-a="bnext">Next bar →</button>`;
+    }
+    const sub = (s) => { if (s) s.onclose = () => { if (!sh.closed) render(); }; };
+    sh.el.addEventListener('click', (e) => {
+      const a = e.target.closest('[data-a]');
+      if (!a) return;
+      const r = at();
+      if (r < 0) return;
+      const act = a.dataset.a;
+      if (act === 'brhyme') sub(rhymeSheet(r));
+      else if (act === 'bbeat') sub(beatSheet(r, +a.dataset.b));
+      else if (act === 'bhear') hearShape(row.shape);
+      else if (act === 'bvs') hearBar(r, 'vs');
+      else if (act === 'bsave') savePhrases(r);
+      else if (act === 'binner') { S.settings.inner = !S.settings.inner; saveSettings(); paintAll(); render(); }
+      else if (act === 'btpl') { sh.close(); templateSheet(r); }
+      else if (act === 'bnext') {
+        const sb = secBars(r), j = sb.indexOf(r);
+        let nx = j + 1 < sb.length ? sb[j + 1] : -1;
+        if (nx < 0) { nx = barsFrom(r, 2)[1]; commit(); }
+        if (!rows[nx].shape) { setShape([nx], row.shape); commit(); }
+        row = rows[nx];
+        const k = rhymeFirst(nx);
+        activate(nx, k >= 0 ? k : Math.min(lastStep(nx), lastFilled(nx) + 1));
+        render();
+      }
+    });
+    render();
+    const k = rhymeFirst(r0);
+    if (k >= 0) activate(r0, k);
+    return sh;
+  }
+  const missText = (m) => ({ weak: `step ${m.k + 1} has a weak syllable where a stress goes`, rhyme: `the rhyme slot (step ${m.k + 1}) wants a stressed syllable`, off: `a stress on step ${m.k + 1}, a weak slot` }[m.kind]);
+  /** A beat's words in bar r. */
+  const beatText = (r, b) => rows[r].cells.slice(b.a, b.z + 1).map((c) => c.trim()).filter(Boolean).join(' ').replace(/- /g, '').replace(/-$/, '');
+  /** A bar's last word. */
+  const endWord = (r) => { const w = TPL.wordsOf(rows[r].cells); return w.length ? w[w.length - 1].text.replace(/[^A-Za-z'’]/g, '') : ''; };
+  /** The written bar before row r in its section, and how its rhyme sound runs: { r, word, run }. */
+  function prevEnd(r) {
+    const sb = secBars(r);
+    for (let j = sb.indexOf(r) - 1; j >= 0; j--) {
+      const w = endWord(sb[j]);
+      if (w) return { r: sb[j], word: w, run: (endNow.get(sb[j]) || {}).run || 1 };
+    }
+    return null;
+  }
+  /** Write a phrase onto steps a.. of bar r, on the shape's slots (or spread over them when it doesn't fit). */
+  function putPhrase(r, a, z, text, slot) {
+    const R = rows[r], n = z - a + 1;
+    let steps = TPL.fit(text, slot);
+    const fits = !!steps;
+    if (!steps) steps = slot.split('').map((c, i) => (c === TPL.REST ? -1 : i)).filter((i) => i >= 0);
+    if (!steps.length) steps = range(n);
+    const cells = TPL.place(text, steps, n);
+    for (let i = 0; i < n; i++) R.cells[a + i] = cells[i];
+    // a word left hanging before it ("for-") ends where the phrase starts
+    let p = a - 1;
+    while (p >= 0 && !R.cells[p].trim()) p--;
+    if (p >= 0 && /\S-$/.test(R.cells[p].trim())) R.cells[p] = R.cells[p].trim().slice(0, -1);
+    commit();
+    sound('slot');
+    if (!fits) toast('That doesn’t match the shape — the marks show where', { label: 'Undo', fn: undo });
+    return fits;
+  }
+
+  /**
+   * The rhyme slot: what it wants (its stressed syllable, and any weak ones after it), the words
+   * that fit — rhyming with the bar before, or a new sound after a few bars on one — the brief's
+   * words first. Or type one.
+   */
+  function rhymeSheet(r) {
+    const R = rows[r], shape = R.shape || TPL.fromBar(R.cells, barView(R.cells).cls), want = TPL.rhymeWants(shape);
+    if (!want) { toast('Write the bar first — its last word is the rhyme'); return null; }
+    const prev = prevEnd(r);
+    let mode = prev && prev.run < 4 ? 'same' : 'new';
+    const bw = briefSet(f);
+    const sh = sheet({
+      title: 'The rhyme',
+      cls: 'tpl-sheet',
+      html: `<p class="msg">Step ${want.k + 1}: ${want.pattern === 'S' ? 'one stressed syllable' : `${want.pattern.length} syllables, stressed on the first`}. Decide what the bar says, then pick the word that says it.</p>
+        ${prev ? `<div class="seg wide" id="rmode"><button data-m="same">Rhymes with “${esc(prev.word)}”</button><button data-m="new">A new sound</button></div>${prev.run >= 4 ? `<p class="hint">${prev.run} bars on this sound — switch it here if you like. The rhyme stays on the same step.</p>` : ''}` : ''}
+        <form class="search sm" id="rtf">${icon('pen', 'sm')}<input id="rtq" placeholder="Or type the word" autocomplete="off" autocapitalize="off" aria-label="Rhyme word"></form>
+        <div class="chips" id="rtl"><span class="hint-t">…</span></div>`,
+    });
+    const list = $('#rtl', sh.el);
+    const put = (w) => { putPhrase(r, want.k, want.z, w, shape.slice(want.k, want.z + 1).replace('R', 'S')); sh.close(); };
+    async function fill() {
+      $$('#rmode button', sh.el).forEach((b) => b.classList.toggle('on', b.dataset.m === mode));
+      list.innerHTML = '<span class="hint-t">…</span>';
+      let cands = [];
+      if (mode === 'same' && prev) {
+        const [p, n] = await Promise.all([words.rhymes(prev.word, 'perfect'), words.rhymes(prev.word, 'near')]);
+        cands = [...p.list, ...n.list].map((x) => x.word);
+      } else {
+        cands = [...bw, ...words.pool()];
+      }
+      if (sh.closed) return;
+      const seen = new Set();
+      let out = cands.filter((w) => w && !w.includes(' ') && !seen.has(w.toLowerCase()) && seen.add(w.toLowerCase()) && TPL.wordFits(w, want.pattern));
+      const on = (w) => bw.has(w.toLowerCase().replace(/[’']/g, ''));
+      out = [...out.filter(on), ...out.filter((w) => !on(w))].slice(0, 48);
+      list.innerHTML = out.length ? out.map((w) => `<button class="chip sm${on(w) ? ' br' : ''}" data-w="${esc(w)}">${esc(w)}</button>`).join('') : `<span class="hint-t">Nothing that fits ${want.pattern === 'S' ? 'one stressed syllable' : 'the shape'} — type one</span>`;
+    }
+    sh.el.addEventListener('click', (e) => {
+      const m = e.target.closest('[data-m]');
+      if (m) { mode = m.dataset.m; fill(); return; }
+      const c = e.target.closest('[data-w]');
+      if (c) put(c.dataset.w);
+    });
+    $('#rtf', sh.el).addEventListener('submit', (e) => { e.preventDefault(); const w = $('#rtq', sh.el).value.trim(); if (w) put(w); });
+    fill();
+    return sh;
+  }
+
+  /** Every written bar in your songs, a phrase a beat (cached until a song changes). */
+  let harvestMemo = { key: '', list: [] };
+  function harvested() {
+    const key = S.files.map((x) => `${x.id}:${x.updated || 0}`).join();
+    if (harvestMemo.key === key) return harvestMemo.list;
+    const seen = new Set(), list = [];
+    S.files.forEach((x) => (x.sheet || []).forEach((row0) => {
+      if (row0.type !== 'bar' || !row0.cells.some((c) => c.trim())) return;
+      TPL.beatPhrases(row0.cells, barView(row0.cells).cls).forEach((p) => { const k = p.text.toLowerCase(); if (!seen.has(k)) { seen.add(k); list.push(p); } });
+    }));
+    harvestMemo = { key, list };
+    return list;
+  }
+  /** Phrases from a bar's beats into your phrase bank, filed by shape. */
+  function savePhrases(r) {
+    const R = rows[r], ps = TPL.beatPhrases(R.cells, barView(R.cells).cls);
+    const have = new Set(S.phrases.map((p) => p.text.toLowerCase()));
+    const add = ps.filter((p) => !have.has(p.text.toLowerCase()));
+    if (!add.length) { toast(ps.length ? 'Those phrases are already saved' : 'No whole phrases in its beats yet'); return; }
+    S.phrases.unshift(...add.map((p) => ({ id: FP.uid(), text: p.text, shape: p.shape })));
+    keepPhrases();
+    sound('save');
+    toast(`${plural(add.length, 'phrase')} saved, filed by shape`);
+  }
+
+  /**
+   * One beat of a templated bar: its shape, and what fits it — your saved phrases, phrases from your
+   * songs, then words and little-word pairs (the brief's first). Type one to check it.
+   */
+  function beatSheet(r, bi) {
+    const R = rows[r], b = TPL.beats(R.shape)[bi], slot = b.shape;
+    const bw = briefSet(f), on = (t) => t.toLowerCase().split(/\s+/).some((w) => bw.has(w.replace(/[’']/g, '')));
+    const now = beatText(r, b);
+    const exact = (p) => p.shape === slot;
+    const mine = S.phrases.filter((p) => TPL.fit(p.text, slot)).sort((x, y) => exact(y) - exact(x)).slice(0, 20);
+    const theirs = harvested().filter((p) => TPL.fit(p.text, slot) && !mine.some((m) => m.text === p.text)).sort((x, y) => on(y.text) - on(x.text) || exact(y) - exact(x)).slice(0, 24);
+    // single words that fit, and a little word in front of one when the beat starts weak
+    const pool = [...new Set([...bw, ...words.pool()])].slice(0, 2500);
+    const single = pool.filter((w) => TPL.fit(w, slot)).sort((x, y) => on(y) - on(x)).slice(0, 24);
+    const lead = slot.replace(/·/g, '')[0] === 'w' ? TPL.SMALL.slice(0, 6).flatMap((s) => single.concat(pool.slice(0, 800)).filter((w) => TPL.fit(`${s} ${w}`, slot)).slice(0, 3).map((w) => `${s} ${w}`)).slice(0, 12) : [];
+    const chips = (l, cls = '') => l.map((t) => `<button class="chip sm${on(t.text || t) ? ' br' : ''} ${cls}" data-p="${esc(t.text || t)}">${esc(t.text || t)}${t.id ? `<span class="x" data-pdel="${t.id}" aria-label="Delete">×</span>` : ''}</button>`).join('');
+    const sh = sheet({
+      title: `Beat ${bi + 1}`,
+      cls: 'tpl-sheet',
+      html: `${tplStrip(slot)}<p class="msg">${esc(slot.split('').join(' '))} — stresses on the S, little words (the, I, to, it’s) on the w.${now ? ` Now: <b>${esc(now)}</b>` : ''}</p>
+        <form class="search sm" id="bpf">${icon('pen', 'sm')}<input id="bpq" placeholder="Type a phrase to check it" autocomplete="off" aria-label="Phrase"></form><p class="hint" id="bpok"></p>
+        ${mine.length ? `<div class="sec-h">Your phrases</div><div class="chips">${chips(mine)}</div>` : ''}
+        ${theirs.length ? `<div class="sec-h">From your songs</div><div class="chips">${chips(theirs)}</div>` : ''}
+        ${single.length || lead.length ? `<div class="sec-h">Words that fit</div><div class="chips">${chips([...single, ...lead])}</div>` : ''}
+        ${!mine.length && !theirs.length && !single.length && !lead.length ? '<p class="hint">Nothing saved fits this beat yet — type a phrase. Save phrases from finished bars and they’ll show here.</p>' : ''}
+        ${now ? `<button class="btn block" data-a="bpsave">${icon('bank', 'sm')}Save “${esc(now)}” as a phrase</button>` : ''}`,
+      actions: {
+        bpsave: () => {
+          if (S.phrases.some((p) => p.text.toLowerCase() === now.toLowerCase())) { toast('Already saved'); return; }
+          const cells = R.cells.slice(b.a, b.z + 1), v = barView(R.cells);
+          S.phrases.unshift({ id: FP.uid(), text: now, shape: cells.map((c, i) => (!c.trim() ? TPL.REST : v.cls[b.a + i] === 's1' ? 'S' : 'w')).join('') });
+          keepPhrases();
+          sh.close();
+          toast('Phrase saved, filed by its shape');
+        },
+      },
+    });
+    const q = $('#bpq', sh.el), ok = $('#bpok', sh.el);
+    q.addEventListener('input', () => { const t = q.value.trim(); ok.textContent = !t ? '' : TPL.fit(t, slot) ? `✓ Fits: ${TPL.phraseShape(t).split('').join(' ')}` : `✗ ${TPL.phraseShape(t).split('').join(' ')} doesn’t fit ${slot.split('').join(' ')}`; });
+    $('#bpf', sh.el).addEventListener('submit', (e) => { e.preventDefault(); const t = q.value.trim(); if (t) { putPhrase(r, b.a, b.z, t, slot); sh.close(); } });
+    sh.el.addEventListener('click', (e) => {
+      const d = e.target.closest('[data-pdel]');
+      if (d) { e.stopPropagation(); S.phrases = S.phrases.filter((p) => p.id !== d.dataset.pdel); keepPhrases(); d.closest('.chip').remove(); return; }
+      const c = e.target.closest('[data-p]');
+      if (c) { putPhrase(r, b.a, b.z, c.dataset.p, slot); sh.close(); }
+    });
+    return sh;
+  }
+
+  /** Hear a shape: a bar of clicks, then its syllables as blips (stresses and the rhyme loud). */
+  const hearShape = (shape) => {
+    const steps = [], strong = [];
+    shape.split('').forEach((c, k) => { if (c !== TPL.REST) steps.push(k); if (c === 'S' || c === 'R') strong.push(k); });
+    audio.previewRhythm({ steps, strong, n: shape.length, bpm: f.bpm });
+  };
+
+  /**
+   * Rhyme sounds by section: each written bar's end word, a letter for its sound (A, B…), whether it
+   * rhymes with the bar before or after (end rhymes are required), how long its sound has run; the
+   * section's chain for its label; and, with inner rhymes on, the stressed steps where one could go.
+   */
+  function rhymeMaps() {
+    const ends = new Map(), chainsOf = new Map(), inner = new Map(), blocks = new Map();
+    const vk = (w) => (w ? syl.vowelKey(w) : '');
+    // two words rhyme (or nearly) on their vowel sound; when only one has its dictionary sound yet, by spelling
+    const offV = (w) => { const k = syl.offlineKey(w).slice(2), m = k.match(/^[aeiouyAEIOUWYR]+/); return m ? m[0] : k; };
+    const rhymeish = (a, b) => vk(a) === vk(b) || (syl.rhymeKey(a)[0] !== syl.rhymeKey(b)[0] && offV(a) === offV(b));
+    let label = -1, sec = [];
+    const close = () => {
+      const reps = [], letters = [];
+      sec.forEach((i) => { const w = endWord(i); let at = reps.findIndex((x) => rhymeish(x, w)); if (at < 0) { reps.push(w); at = reps.length - 1; } letters.push(String.fromCharCode(65 + (at % 26))); });
+      sec.forEach((i, j) => {
+        const same = (o) => o >= 0 && o < sec.length && letters[o] === letters[j];
+        let run = 1;
+        while (j - run >= 0 && letters[j - run] === letters[j]) run++;
+        ends.set(i, { letter: letters[j], miss: sec.length > 1 && !same(j - 1) && !same(j + 1), run });
+      });
+      if (label >= 0 && letters.length > 1) chainsOf.set(label, letters.join(''));
+    };
+    rows.forEach((row, i) => {
+      if (row.type === 'label') { close(); label = i; sec = []; return; }
+      if (row.type !== 'bar') return;
+      if (row.shape) {
+        // the bar's place in its block: how many bars before it, in this section, share its shape
+        let p = i - 1;
+        while (p >= 0 && rows[p].type === 'blank') p--;
+        blocks.set(i, p >= 0 && rows[p].type === 'bar' && rows[p].shape === row.shape ? (blocks.get(p) || 1) + 1 : 1);
+      }
+      if (!endWord(i)) return;
+      sec.push(i);
+      if (S.settings.inner) {
+        const ws = TPL.wordsOf(row.cells), cls = barView(row.cells).cls, clean = (w) => w.text.replace(/[^A-Za-z'’]/g, ''), endW = clean(ws[ws.length - 1]);
+        const spots = new Set();
+        ws.slice(0, -1).forEach((w) => { if (clean(w) && !rhymeish(clean(w), endW)) w.ks.forEach((k) => { if (cls[k] === 's1') spots.add(k); }); });
+        if (spots.size) inner.set(i, spots);
+      }
+    });
+    close();
+    return { ends, chainsOf, inner, blocks };
+  }
+  let endNow = new Map(), chainNow = new Map(), innerNow = new Map(), blockNow = new Map();
+  /** With inner rhymes on, on one of the bar's stressed steps: its end word, for the strip to rhyme with. */
+  const innerTarget = () => (S.settings.inner && cur && innerNow.get(cur.r) && innerNow.get(cur.r).has(cur.k) ? endWord(cur.r) : '');
+  VA.inner = () => { S.settings.inner = !S.settings.inner; saveSettings(); paintAll(); const b = $('#innerb'); if (b) b.textContent = S.settings.inner ? 'on' : 'off'; updateStrip(true); };
   async function saveFlow(r) {
     const steps = SH.flowOf(rows[r].cells), n = rows[r].cells.length;
     const name = await ask({ title: 'Name this flow', value: `Flow ${S.flows.length + 1}`, ok: 'Save' });
@@ -2077,9 +2491,10 @@ function Editor(id) {
         ${parts.length > 1 ? `<div class="sec-h">Sections</div><table class="st-t"><tr><th></th><th>bars</th><th>syl / bar</th><th>rhyme</th></tr>${parts.filter((p) => p.lines.length).map((p) => { const st = syl.stats(p.lines); return `<tr><td>${esc(p.name)}</td><td>${st.lines}</td><td>${avg(st)}</td><td>${pct(st.density)}</td></tr>`; }).join('')}</table>` : ''}
         <p class="src">Words that rhyme: share a rhyme sound with a different word nearby. Multis: runs of 2–3 syllables whose vowels repeat across lines.</p>
         <div class="sec-h">What the sheet shows</div>
-        <div class="legend"><span><b>CAPS</b> = stressed</span><span>Grey = unstressed</span><span>Underline = rhyme family</span><span><i class="lg mcl"></i>Shade = rhyme chain <button class="link" data-a="chains" id="chainsb">${S.settings.chains === false ? 'off' : 'on'}</button></span><span><i class="lg pkl"></i>Pocket check <button class="link" data-a="pocket" id="pocketb">${S.settings.pocket ? 'on' : 'off'}</button></span><span><i class="lg k"></i>kick <i class="lg s"></i>snare <i class="lg h"></i>hat</span></div>`,
+        <div class="legend"><span><b>CAPS</b> = stressed</span><span>Grey = unstressed</span><span>Underline = rhyme family</span><span><i class="lg mcl"></i>Shade = rhyme chain <button class="link" data-a="chains" id="chainsb">${S.settings.chains === false ? 'off' : 'on'}</button></span><span><i class="lg pkl"></i>Pocket check <button class="link" data-a="pocket" id="pocketb">${S.settings.pocket ? 'on' : 'off'}</button></span><span><i class="lg inl"></i>Inner rhyme spots <button class="link" data-a="inner" id="innerb">${S.settings.inner ? 'on' : 'off'}</button></span><span><i class="lg k"></i>kick <i class="lg s"></i>snare <i class="lg h"></i>hat</span></div>`,
       actions: {
         pocket: () => VA.pocket(),
+        inner: () => VA.inner(),
         chains: () => VA.chains(),
         tdn: () => setTarget((f.target || avg(all) || 12) - 1),
         tup: () => setTarget((f.target || avg(all) || 12) + 1),
@@ -2168,7 +2583,7 @@ function Editor(id) {
 
   async function updateStrip(force) {
     const mode = forcedMode() || stripMode;
-    const w = target();
+    const w = innerTarget() || target();
     followRhymes(w);
     const modeBtn = `<button class="strip-mode" data-a="strip-mode" ${forcedMode() ? 'disabled' : ''} aria-label="Switch between rhymes and your saved words">${icon(mode === 'bank' ? 'bank' : 'rhyme')}${mode === 'bank' ? 'Saved' : 'Rhymes'}</button>`;
     if (mode === 'bank') {
@@ -2181,11 +2596,14 @@ function Editor(id) {
     // on an empty bar: the banked bars that fit it come first — rhyming with the bar before, or
     // (a section's first bar) the right length, on the beat, on the brief
     const onEmpty = !!cur && isBarRow(cur.r) && isEmptyRow(cur.r);
-    const key = `${w.toLowerCase()}${onEmpty ? `|e${cur.r}` : ''}|${briefLine(f)}`;
+    const key = `${w.toLowerCase()}${onEmpty ? `|e${cur.r}` : ''}|${briefLine(f)}|${cur && rows[cur.r] && rows[cur.r].shape ? `${cur.r}:${cur.k}` : ''}`;
     if (!force && key === stripWord) return;
     stripWord = key;
     const banked = onEmpty ? fillPicks(cur.r).filter((x) => (w ? x.m === 2 : x.score >= 4)).slice(0, 3) : [];
-    const bankChips = banked.map((x) => `<button class="chip sm bkc" data-a="bkins" data-id="${x.b.id}" title="From your bar bank${x.why.length ? ` — ${esc(x.why.join(', '))}` : ''}">${icon('bank', 'sm')}${esc(x.b.text)}</button>`).join('');
+    const R0 = cur && isBarRow(cur.r) ? rows[cur.r] : null;
+    const weak = R0 && R0.shape && R0.shape[cur.k] === 'w' && !R0.cells[cur.k].trim();
+    const smallChips = weak ? FP.tpl.SMALL.map((x) => `<button class="chip sm sw" data-a="ins" data-w="${esc(x)}" title="A little word for a weak slot">${esc(x)}</button>`).join('') : '';
+    const bankChips = smallChips + banked.map((x) => `<button class="chip sm bkc" data-a="bkins" data-id="${x.b.id}" title="From your bar bank${x.why.length ? ` — ${esc(x.why.join(', '))}` : ''}">${icon('bank', 'sm')}${esc(x.b.text)}</button>`).join('');
     if (!w) { stripEl.innerHTML = `${modeBtn}${bankChips}${bankChips ? '' : '<span class="hint-t">Rhymes show up here as you write</span>'}`; return; }
     const head = `${modeBtn}<button class="strip-mode" data-a="rhymes-open" aria-label="More rhymes for ${esc(w)}"><small>for</small>${esc(w)}</button>${bankChips}`;
     const my = ++stripReq;

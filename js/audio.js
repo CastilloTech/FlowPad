@@ -467,12 +467,12 @@
     blipAt(t, strong) { ensure(); voices.blip(t, strong); },
     session,
     /** Hear a cadence: a bar of clicks, then the cadence's hits as blips over clicks. */
-    previewRhythm({ steps, n = 16, bpm }) {
+    previewRhythm({ steps, n = 16, bpm, strong = null }) {
       ensure();
       stop();
       const beat = 60 / bpm, bar = 4 * beat, t0 = ctx.currentTime + 0.1;
       for (let i = 0; i < 8; i++) voices.click(t0 + i * beat, i % 4 === 0);
-      steps.forEach((k) => voices.blip(t0 + bar + (k / n) * bar, k % (n / 4) === 0));
+      steps.forEach((k) => voices.blip(t0 + bar + (k / n) * bar, strong ? strong.includes(k) : k % (n / 4) === 0));
     },
     previewBeat,
     renderStems,
