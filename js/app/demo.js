@@ -1,6 +1,6 @@
 /* LosSoulx FlowPad — a song from start to done: a beat and a shape (hook first, by default), its
- * steps — beat, brief, each section, record, mix, export — and the next one a tap away. A song is
- * done when every section is written and it's been exported: nothing to mark by hand. */
+ * steps — beat, brief, each section, rehearse, export — and the next one a tap away. A song is
+ * done when every section is written and its lyrics are exported: nothing to mark by hand. */
 'use strict';
 
 /** Song shapes: [section, bars]. The hooks are linked: write one, the others follow. */
@@ -69,13 +69,27 @@ function writeSections(f) {
 }
 
 // =====================================================================
-// STEPS — beat, brief, each section, record, mix, export. Done is worked out, never set by hand.
+// STEPS — beat, brief, each section, rehearse, export. Done is worked out, never set by hand.
 // =====================================================================
-/** Song f got one step further: rehearsed, recorded, mixed, exported. */
+/** Song f got one step further: rehearsed, exported. */
 function finishMark(f, key) {
   if (!f || (f.finish && f.finish[key])) return;
   f.finish = { ...(f.finish || {}), [key]: Date.now() };
   saveSoon('files', f);
+}
+/** The lyrics are out (shared, copied, printed, downloaded): exported — and, with every section written, done. */
+function markExported(f) {
+  const was = statusOf(f);
+  finishMark(f, 'exported');
+  if (was !== 'done' && statusOf(f) === 'done') {
+    buzz([20, 50, 20, 50, 40]);
+    if (S.settings.sounds) audio.ui('bar');
+    setTimeout(() => toast(`“${f.title}” is done ✓ · ${weekDone().length} of ${WEEK_GOAL} this week`), 400);
+  } else if (was !== 'done') {
+    const n = stageNext(f);
+    if (n) setTimeout(() => toast(`Exported · next: ${n.label}`), 400);
+  }
+  if (!S.cur) rerender();
 }
 function songStages(f) {
   const x = f.finish || {}, p = f.track ? null : pattern(f.beat && f.beat.def);
@@ -87,13 +101,12 @@ function songStages(f) {
       id: `w${s.at ?? ''}`, label: s.name, verb: `Write ${s.at == null ? 'it' : s.name}`, write: true, at: s.at, empty: s.empty,
       done: !s.empty && s.bars > 0 && (s.at != null || writtenBars(f) > 0), hint: s.empty ? `${plural(s.empty, 'bar')} to write` : `${plural(s.bars, 'bar')} written`,
     })),
-    { id: 'record', label: 'Record', verb: 'Record it', done: !!x.recorded, hint: 'The whole song, or a section at a time' },
-    { id: 'mix', label: 'Mix', verb: 'Mix it', done: !!(x.mixed || x.exported), hint: 'Each bar from its best take, over the beat, mixed and mastered' },
-    { id: 'export', label: 'Export', verb: 'Export it', done: !!x.exported, hint: 'Download or share the mix — then it’s done' },
+    { id: 'rehearse', label: 'Rehearse', verb: 'Rehearse it', done: !!(x.rehearsed || x.exported), hint: 'The whole song looped over the beat, its words lit as you go' },
+    { id: 'export', label: 'Export', verb: 'Export it', done: !!x.exported, hint: 'Share, copy, print or download the lyrics — then it’s done' },
   ];
 }
 const stageNext = (f) => songStages(f).find((s) => !s.done) || null;
-/** Done: every section written and the mix exported (the beat and the brief help, but don't hold it up). */
+/** Done: every section written and the lyrics exported (the beat and the brief help, but don't hold it up). */
 function songDone(f) {
   if (!f || !f.sheet || isFreewrite(f) || !(f.finish && f.finish.exported) || !writtenBars(f)) return false;
   return songStages(f).every((s) => !s.write || s.done);
@@ -107,7 +120,7 @@ function demoProgress(f) {
   return nx ? `${n} of ${st.length} steps · next: ${nx.label.toLowerCase()}` : `${st.length} of ${st.length} steps`;
 }
 
-/** Open song f in the editor and do something there: { act: rehearse | takes | mix | beat | fill | flow | jump, at }. */
+/** Open song f in the editor and do something there: { act: rehearse | beat | fill | flow | jump, at }. */
 function openTo(f, job) {
   S.edNext = { id: f.id, ...job };
   if (S.cur && S.cur.id === f.id && S.edRun) { S.edRun(); return; }
@@ -119,8 +132,8 @@ function runStage(f, s) {
   if (s.id === 'brief') { briefSheet(f, () => { if (S.cur === f && E && E.briefChanged) E.briefChanged(); else if (!S.cur) rerender(); }); return; }
   if (s.id === 'beat') openTo(f, { act: 'beat' });
   else if (s.write) openTo(f, s.at == null ? { act: 'jump' } : { act: 'flow', at: s.at, goal: s.empty || null });
-  else if (s.id === 'record') openTo(f, { act: 'takes' });
-  else openTo(f, { act: 'mix' });
+  else if (s.id === 'rehearse') openTo(f, { act: 'rehearse' });
+  else shareMenu(f);
 }
 /** The next step of song el.dataset.id (the week's slots, Continue). */
 GA.snext = (el) => { const f = file(el.dataset.id); if (f) runStage(f, stageNext(f)); };
@@ -132,7 +145,7 @@ function finishSheet(f) {
     title: 'Steps',
     html: `<p class="msg">${esc(f.title)} · ${n} of ${steps.length} done · ${esc(songLength(f))}</p>
       <ul class="list fin">${steps.map((s) => `<li class="row${s.done ? ' on' : ''}" data-fin="${s.id}"><span class="row-ic${s.done ? ' accent' : ''}">${icon(s.done ? 'check' : 'play')}</span><div class="row-main"><div class="row-t">${esc(s.label)}</div><div class="row-s">${esc(s.hint)}</div></div></li>`).join('')}</ul>
-      <p class="src">${songDone(f) ? 'Done ✓' : 'It’s done when every section is written and the mix is exported.'}</p>`,
+      <p class="src">${songDone(f) ? 'Done ✓' : 'It’s done when every section is written and the lyrics are exported.'}</p>`,
   });
   $('.fin', sh.el).addEventListener('click', (e) => {
     const r = e.target.closest('[data-fin]');
@@ -155,16 +168,16 @@ function sectionTargets(only = null) {
   return out.slice(0, 24);
 }
 /** Pick a song's section and put `texts` in it, fitted to that song's beat. */
-function intoSection(texts, { title = 'Into a song', fit = null, only = null } = {}) {
+function intoSection(texts, { title = 'Into a song', fit = null, only = null, ids = null } = {}) {
   const list = sectionTargets(only);
   if (!list.length) { toast('No songs with sections yet — start a new song'); return; }
   sheet({
     title,
     items: list.map(({ f, s }) => ({
       label: `${f.title} · ${s.name}`, icon: 'file',
-      hint: s.empty ? `${plural(s.empty, 'empty bar')} · ${plural(texts.length, 'line')} go in` : `${plural(s.bars, 'bar')} · added at its end`,
+      hint: s.empty ? `${plural(s.empty, 'empty bar')} · ${plural(texts.length, ids ? 'bar' : 'line')} go${texts.length === 1 ? 'es' : ''} in` : `${plural(s.bars, 'bar')} · added at its end`,
       onClick: () => {
-        S.bankIn = { id: f.id, fit, parts: [{ name: s.name, k: s.k, texts }] };
+        S.bankIn = { id: f.id, fit, parts: [{ name: s.name, k: s.k, ...(ids ? { ids } : { texts }) }] };
         if (S.cur && S.cur.id === f.id && S.edRun) S.edRun(); else go(`#/e/${f.id}`);
       },
     })),

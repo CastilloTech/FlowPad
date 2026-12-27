@@ -6,8 +6,6 @@
 // reaches the one you're on, so there's nothing to go back and pick at. Every line lands in the
 // song as a bar the moment you finish it (spread evenly over its steps), so nothing is lost if you
 // leave. Stop typing for a moment and a few rhymes for your last word fade in under your line.
-// Or say it: rap over the loop and your words are written down, a line per bar of the beat — and
-// recorded, so they land on the steps you actually said them on, and the take is kept.
 // A goal (bars, minutes, or the day's rule-of-100 bars) fills a thin line at the top; it turns
 // warmer close to the end, and when you reach it the phone buzzes, a chime plays and a note says
 // so, then gets out of the way. The line you're typing sits in a box with its bar number, and the
@@ -15,16 +13,15 @@
 // from it (the topic, the hook, a key word). When you're done, the harvest: pick the lines that hit.
 
 /** Open Flow mode on the editor `ed`. Returns { close }; onClose runs once it's closed. */
-function flowMode(ed, { syncTransport, stopPlayer, updateTransportUI, sayTake, onClose, at = null, goal = null }) {
+function flowMode(ed, { syncTransport, updateTransportUI, onClose, at = null, goal = null }) {
   const { f, rows } = ed;
   // into a section: its label row (it can move as bars go in above it, so kept as the row itself)
   const sec = at != null && rows[at] && rows[at].type === 'label' ? rows[at] : null;
   const secRange = () => { const a = rows.indexOf(sec); let z = a; while (z + 1 < rows.length && rows[z + 1].type !== 'label') z++; return [a, z]; };
-  // written: bars put in the song · shown: lines on the page (a recorded Say it shows them first, writes them after)
+  // written: bars put in the song · shown: lines on the page
   let written = 0, shown = 0, firstRow = -1, rhymeT = 0, rhymeReq = 0, lock = null, closed = false;
   // the beat plays underneath; if it wasn't playing, it stops again when you're done
   const wasPlaying = T.drums;
-  const canSay = FP.voice.supported() && !sec; // Say it writes at the end of the song: not into a section
 
   const el = document.createElement('div');
   el.className = 'flowm';
@@ -34,7 +31,6 @@ function flowMode(ed, { syncTransport, stopPlayer, updateTransportUI, sayTake, o
       <span class="fm-bar" id="fmbar">Bar 1</span><span class="fm-beat" id="fmbeat" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
       <span class="grow"></span>
       <button class="fm-goal" id="fmgoal" aria-label="Goal for this session"></button>
-      ${canSay ? `<button class="icon-btn" id="fmsay" aria-label="Say it: your words written down as you rap">${icon('mic')}</button>` : ''}
       <button class="icon-btn" id="fmplay"></button>
       <button class="btn" id="fmdone">Done</button>
     </div>
@@ -42,7 +38,7 @@ function flowMode(ed, { syncTransport, stopPlayer, updateTransportUI, sayTake, o
     <div class="fm-day" id="fmday"></div>
     <div class="fm-hit" id="fmhit" role="status" aria-live="polite"></div>
     <div class="fm-page" id="fmpage">
-      <p class="fm-intro" id="fmintro">${sec ? `Into <b>${esc(sec.text)}</b>: each line fills its next empty bar. ` : ''}Write without stopping. <b>Enter</b> starts the next bar. Don’t fix anything — shape it after.${canSay ? ' Or tap the mic and rap it.' : ''}${hasBrief(f) ? `<span class="fm-about">${esc(briefLine(f))}</span>` : ''}</p>
+      <p class="fm-intro" id="fmintro">${sec ? `Into <b>${esc(sec.text)}</b>: each line fills its next empty bar. ` : ''}Write without stopping. <b>Enter</b> starts the next bar. Don’t fix anything — shape it after.${hasBrief(f) ? `<span class="fm-about">${esc(briefLine(f))}</span>` : ''}</p>
       <div id="fmlines"></div>
       <p class="fm-prompt" id="fmprompt" aria-live="polite"></p>
       <div class="fm-cur" id="fmcur"><span class="fm-n" id="fmn" aria-hidden="true">1</span><textarea class="fm-in" id="fmin" rows="1" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="enter" placeholder="Type bar 1 here" aria-label="Bar 1: the line you're writing"></textarea></div>
@@ -59,28 +55,20 @@ function flowMode(ed, { syncTransport, stopPlayer, updateTransportUI, sayTake, o
   const showPlay = () => { $f('#fmplay').innerHTML = icon(T.drums ? 'stop' : 'play'); $f('#fmplay').setAttribute('aria-label', T.drums ? 'Stop the beat' : 'Play the beat'); };
   function setBeat(on) {
     if (T.drums === on) return;
-    stopPlayer();
     T.drums = on;
     syncTransport(true);
     showPlay();
   }
   setBeat(true);
   showPlay();
-  $f('#fmplay').addEventListener('click', () => { setBeat(!T.drums); if (!saying) inp.focus(); });
+  $f('#fmplay').addEventListener('click', () => { setBeat(!T.drums); inp.focus(); });
   const dots = [...el.querySelectorAll('#fmbeat i')];
-  const now = () => FP.audio.now(); // the audio clock: what speech recognition and a recording are stamped on
-  const barStarts = []; // [time, n]: when each bar of the beat began (n counts up, loops or not)
-  let barN = 0;
   ed.flowTick = (b, k) => {
     if (k % 4 === 0) dots.forEach((d, i) => d.classList.toggle('on', i === k / 4));
     if (k !== 0) return;
     // the box you type in breathes on each new bar of the beat
     const box = $f('#fmcur');
     if (box && !calm()) { box.classList.remove('pulse'); void box.offsetWidth; box.classList.add('pulse'); }
-    barStarts.push([now(), ++barN]);
-    if (barStarts.length > 64) barStarts.shift();
-    // saying it: a bar the beat has moved past (with nothing more heard for it) is a line
-    if (saying && pend && pend.bar != null && pend.bar < barN - 1) flush();
   };
 
   // ----- the screen stays on -----
@@ -138,7 +126,7 @@ function flowMode(ed, { syncTransport, stopPlayer, updateTransportUI, sayTake, o
     if (goalI < STD) { S.settings.flowGoal = goalI; saveSettings(); }
     wasMet = null;
     showGoal();
-    if (!saying) inp.focus();
+    inp.focus();
   });
   const goalT = setInterval(showGoal, 1000);
   // the day's rule-of-100 target reached while flowing (whatever the goal): the same heads-up — messages are hidden here
@@ -202,7 +190,7 @@ function flowMode(ed, { syncTransport, stopPlayer, updateTransportUI, sayTake, o
     const n = shown + 1;
     $f('#fmbar').textContent = `Bar ${n}`;
     $f('#fmn').textContent = n;
-    inp.placeholder = saying ? 'Listening…' : `Type bar ${n} here`;
+    inp.placeholder = `Type bar ${n} here`;
     inp.setAttribute('aria-label', `Bar ${n}: the line you're writing`);
   }
   const keepInView = () => { page.scrollTop = page.scrollHeight; };
@@ -228,7 +216,7 @@ function flowMode(ed, { syncTransport, stopPlayer, updateTransportUI, sayTake, o
   const promptEl = $f('#fmprompt');
   const hidePrompt = () => promptEl.classList.remove('show');
   const promptT = prompts.length ? setInterval(() => {
-    if (closed || saying || Date.now() - lastKey < 7000 || promptEl.classList.contains('show')) return;
+    if (closed || Date.now() - lastKey < 7000 || promptEl.classList.contains('show')) return;
     promptEl.textContent = prompts[promptI++ % prompts.length];
     promptEl.classList.add('show');
   }, 1000) : 0;
@@ -307,113 +295,10 @@ function flowMode(ed, { syncTransport, stopPlayer, updateTransportUI, sayTake, o
     inp.focus();
   });
 
-  // ----- say it: rap over the loop, and the words come out a line per bar -----
-  // The browser's speech recognition hands over a phrase at a time, a beat or so after it's said.
-  // Its words are spread back over when it was said, and the bar of the beat each one falls in
-  // says which line it's on.
-  let saying = false, pend = null, take = null; // pend: { bar, words } — the line being said · take: the recording, if there is one
-  const laid = new Set();
-  const barAt = (t) => { let n = null; for (const [s, b] of barStarts) { if (s <= t) n = b; else break; } return n; };
-  function flush() {
-    if (!pend) return;
-    // recording: the line shows now, and goes into the song with its real timing when you stop
-    if (take) showLine(pend.words.join(' ')); else addLine(pend.words.join(' '));
-    pend = null;
-    keepInView();
-  }
-  function layPhrase(p) {
-    laid.add(p);
-    const ws = p.text.trim().split(/\s+/).filter(Boolean);
-    if (!ws.length) return;
-    const a = p.tFirst - 0.7, z = Math.max(a + 0.1, p.tLast - 0.3);
-    ws.forEach((w, i) => {
-      const bar = barStarts.length ? barAt(a + ((z - a) * (i + 0.5)) / ws.length) : null;
-      if (pend && pend.bar !== bar) flush();
-      if (!pend) pend = { bar, words: [] };
-      pend.words.push(w);
-    });
-    if (!barStarts.length) flush(); // no beat to go by: a phrase is a line
-  }
-  function heard(text, list) {
-    for (const p of list) { if (laid.has(p)) continue; if (!p.final) break; layPhrase(p); }
-    const live = list.filter((p) => !laid.has(p)).map((p) => p.text.trim()).filter(Boolean).join(' ');
-    inp.value = [pend ? pend.words.join(' ') : '', live].filter(Boolean).join(' ');
-    grow();
-    keepInView();
-  }
-  const showSay = () => {
-    const b = $f('#fmsay');
-    if (!b) return;
-    b.classList.toggle('on', saying);
-    b.setAttribute('aria-pressed', String(saying));
-    b.innerHTML = icon(saying ? 'stop' : 'mic');
-  };
-  async function startSaying() {
-    if (!S.settings.flowSayOk) {
-      const ok = await confirmBox({ title: 'Say it', message: 'Rap over the beat and FlowPad writes your words down, a line per bar. It uses the browser’s speech recognition, which may send audio to Google, Apple or Microsoft. Headphones keep the beat out of the mic.', ok: 'Start' });
-      if (!ok || closed) return;
-      S.settings.flowSayOk = true;
-      saveSettings();
-    }
-    next(); // what you'd typed counts first
-    laid.clear();
-    pend = null;
-    take = sayTake ? await sayTake(heard) : null;
-    if (closed) { if (take) take.stop(); return; }
-    if (take && !take.listening) note('Recording — but speech recognition isn’t available here, so the take is kept without words.');
-    else if (!take && !FP.voice.start(now, heard)) { note('Speech recognition isn’t available in this browser.'); return; }
-    saying = true;
-    inp.readOnly = true;
-    inp.blur();
-    el.classList.add('saying');
-    numberLine();
-    if (!take || take.listening) note(`Listening${take ? ' and recording' : ''} — rap over the beat. Each bar becomes a line.`);
-    showSay();
-  }
-  async function stopSaying() {
-    saying = false;
-    el.classList.remove('saying');
-    showSay();
-    numberLine();
-    if (take) {
-      // the recording: its words onto the steps they were said on, in bars after this session's label
-      const t = take;
-      flush();
-      take = null;
-      inp.value = '';
-      note('Writing your words onto the steps…');
-      const fresh = firstRow < 0;
-      if (fresh) startHere();
-      let r;
-      try { r = await t.stop(); } catch (e) { r = { bars: 0, error: 'failed' }; } // never leave you locked out of typing
-      written += r.bars;
-      if (!r.bars && fresh) {
-        // nothing came of it: no empty "Flow" label left behind (and an emptied song gets its bar back)
-        if (rows[firstRow - 1] && rows[firstRow - 1].type === 'label') rows.splice(firstRow - (rows[firstRow - 2] && rows[firstRow - 2].type === 'blank' ? 2 : 1));
-        if (!rows.length) rows.push(newBarRow());
-        firstRow = -1;
-        ed.commit();
-      }
-      inp.readOnly = false;
-      grow();
-      note(r.bars ? '' : r.error === 'failed' ? 'Something went wrong writing the words — the take may still be in Takes.' : r.error === 'not-allowed' || r.error === 'service-not-allowed' ? 'Speech recognition isn’t allowed — the take is saved in Takes.' : 'No words heard — the take is saved in Takes.');
-      return;
-    }
-    const r = await FP.voice.stop();
-    r.phrases.forEach((p) => { if (!laid.has(p)) layPhrase(p); }); // the last words, heard late
-    flush();
-    inp.value = '';
-    inp.readOnly = false;
-    grow();
-    note(r.error === 'not-allowed' || r.error === 'service-not-allowed' ? 'The mic isn’t allowed — check the browser’s settings for this site.' : r.error ? 'Speech recognition stopped.' : '');
-  }
-  if (canSay) $f('#fmsay').addEventListener('click', () => (saying ? stopSaying() : startSaying()));
-
   // ----- done: then the harvest -----
   async function close() {
     if (closed) return;
     closed = true;
-    if (saying) await stopSaying();
     addLine(inp.value); // the line you were on counts too
     clearTimeout(rhymeT);
     clearInterval(goalT);
@@ -439,7 +324,7 @@ function flowMode(ed, { syncTransport, stopPlayer, updateTransportUI, sayTake, o
     if (b) b.scrollIntoView({ block: 'start' });
     const [ha, hz] = sec ? [rows.indexOf(sec) + 1, secRange()[1]] : [firstRow, rows.length - 1];
     if (written >= 2) harvestSheet(ed, ha, hz, `${plural(written, 'bar')} written`);
-    else toast(`${plural(written, 'bar')} written — shape it with the bar’s ⋯ → Rhythm`);
+    else toast(`${plural(written, 'bar')} written — give it a template with the bar’s template button`);
   }
   $f('#fmdone').addEventListener('click', close);
 

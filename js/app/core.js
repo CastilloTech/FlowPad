@@ -52,9 +52,8 @@ const PRESETS = [
 // ---------- state ----------
 const S = {
   projects: [], folders: [], files: [], patterns: [],
-  settings: { id: 'settings', theme: 'dark', online: true, bpm: 90, timeSig: '4/4', accent: true, recBeat: true, recWords: true, recClick: false, beatClick: false },
+  settings: { id: 'settings', theme: 'dark', online: true, bpm: 90, timeSig: '4/4', accent: true, beatClick: false },
   cur: null, caret: {}, cell: {}, panel: null, stripMode: 'rhymes', assoc: {}, lex: null,
-  flows: [], // saved bar rhythms (kv 'flows')
   templates: [], // saved stress shapes to write into (kv 'templates')
   phrases: [], // phrases filed by their stress shape (kv 'phrases')
   bars: [], // the bar bank (store 'bars')
@@ -561,7 +560,7 @@ function projectMenu(p) {
         label: 'Delete project', icon: 'trash', danger: true,
         onClick: async () => {
           const n = S.files.filter((f) => f.projectId === p.id).length;
-          if (await confirmBox({ title: 'Delete project?', message: `“${p.name}” and ${plural(n, 'song')} inside it will be permanently deleted, including recordings.`, ok: 'Delete', danger: true })) {
+          if (await confirmBox({ title: 'Delete project?', message: `“${p.name}” and ${plural(n, 'song')} inside it will be permanently deleted.`, ok: 'Delete', danger: true })) {
             await deleteProject(p);
             toast('Project deleted');
             go('#/');
@@ -606,7 +605,7 @@ function fileMenu(f, inEditor) {
       {
         label: 'Delete song', icon: 'trash', danger: true,
         onClick: async () => {
-          if (await confirmBox({ title: 'Delete song?', message: `“${f.title}” and its recordings will be permanently deleted.`, ok: 'Delete', danger: true })) {
+          if (await confirmBox({ title: 'Delete song?', message: `“${f.title}” will be permanently deleted.`, ok: 'Delete', danger: true })) {
             const back = f.folderId ? `#/f/${f.folderId}` : `#/p/${f.projectId}`;
             await deleteFile(f);
             toast('Song deleted');
@@ -639,10 +638,10 @@ function shareMenu(f) {
   sheet({
     title: 'Share & export',
     items: [
-      ...(navigator.share ? [{ label: 'Share lyrics', icon: 'share', onClick: () => navigator.share({ title: f.title, text: `${f.title}\n\n${f.text}` }).catch(() => {}) }] : []),
-      { label: 'Copy lyrics', icon: 'file', onClick: async () => { try { await navigator.clipboard.writeText(f.text); toast('Lyrics copied'); } catch (e) { toast('Clipboard unavailable'); } } },
-      { label: 'Print or save as PDF', icon: 'download', hint: 'A clean lyric sheet', onClick: () => printLyrics(f) },
-      { label: 'Download as text', icon: 'download', hint: '.txt', onClick: () => download(`${f.title}.txt`, new Blob([`${f.title}\n\n${f.text}\n`], { type: 'text/plain' })) },
+      ...(navigator.share ? [{ label: 'Share lyrics', icon: 'share', onClick: () => { navigator.share({ title: f.title, text: `${f.title}\n\n${f.text}` }).catch(() => {}); markExported(f); } }] : []),
+      { label: 'Copy lyrics', icon: 'file', onClick: async () => { try { await navigator.clipboard.writeText(f.text); toast('Lyrics copied'); markExported(f); } catch (e) { toast('Clipboard unavailable'); } } },
+      { label: 'Print or save as PDF', icon: 'download', hint: 'A clean lyric sheet', onClick: () => { printLyrics(f); markExported(f); } },
+      { label: 'Download as text', icon: 'download', hint: '.txt', onClick: () => { download(`${f.title}.txt`, new Blob([`${f.title}\n\n${f.text}\n`], { type: 'text/plain' })); markExported(f); } },
     ],
   });
 }
@@ -742,7 +741,11 @@ async function protectStorage() {
     persisted = (await navigator.storage.persisted()) || (await navigator.storage.persist());
   } catch (e) { /* not supported */ }
 }
-const backupData = () => ({ app: 'FlowPad', version: 1, exported: new Date().toISOString(), projects: S.projects, folders: S.folders, files: S.files, patterns: S.patterns, bars: S.bars, reps: S.reps, flows: S.flows, templates: S.templates, phrases: S.phrases });
+/** Saved rhythms (from before Rhythm went) as templates: their hits as stresses, the last one the rhyme. */
+const flowsAsTemplates = (flows, have = []) => flows
+  .filter((x) => x && x.steps && x.steps.length >= 2 && !have.some((t) => t.id === `f-${x.id}`))
+  .map((x) => ({ id: `f-${x.id}`, name: x.name || 'Rhythm', shape: FP.tpl.fromSteps(x.steps, x.n || 16), user: true }));
+const backupData = () => ({ app: 'FlowPad', version: 1, exported: new Date().toISOString(), projects: S.projects, folders: S.folders, files: S.files, patterns: S.patterns, bars: S.bars, reps: S.reps, templates: S.templates, phrases: S.phrases });
 const backupDay = () => new Date().toISOString().slice(0, 10);
 function backedUp() {
   S.settings.lastBackup = Date.now();
@@ -783,7 +786,7 @@ async function exportFull() {
 /** Back up: everything (with the audio), or just the lyrics. */
 async function backupSheet(after) {
   const { beats, takes, size } = await backupAudio();
-  const what = [beats.length && plural(beats.length, 'beat'), takes.length && plural(takes.length, 'take')].filter(Boolean).join(' and ');
+  const what = [beats.length && plural(beats.length, 'beat'), takes.length && plural(takes.length, 'old recording')].filter(Boolean).join(' and ');
   sheet({
     title: 'Back up',
     items: [
@@ -808,9 +811,10 @@ async function restoreBackup(fl) {
   const n = (data.files || []).length, audio = files ? (data.beats || []).length + (data.recordings || []).length : 0;
   if (!(await confirmBox({ title: 'Restore this backup?', message: `${plural(n, 'song')}${audio ? ` and ${(audio === 1 ? '1 beat or take' : `${audio} beats and takes`)}` : ''} will be added. Songs that are already here are updated to the backup.`, ok: 'Restore' }))) return false;
   for (const s of ['projects', 'folders', 'files', 'patterns', 'bars']) for (const o of data[s] || []) await db.put(s, o);
-  // saved rhythms, templates and phrases: added to yours (the same one once)
-  for (const k of ['flows', 'templates', 'phrases']) {
-    const have = new Set(S[k].map((x) => x.id)), add = (data[k] || []).filter((x) => x && !have.has(x.id));
+  // templates and phrases: added to yours (the same one once); an older backup's saved rhythms, as templates
+  const tpls = [...(data.templates || []), ...flowsAsTemplates(data.flows || [], [...S.templates, ...(data.templates || [])])];
+  for (const [k, list] of [['templates', tpls], ['phrases', data.phrases || []]]) {
+    const have = new Set(S[k].map((x) => x.id)), add = list.filter((x) => x && !have.has(x.id));
     if (add.length) { S[k] = [...S[k], ...add]; await db.put('kv', { id: k, list: S[k] }); }
   }
   if (data.reps && data.reps.days) {

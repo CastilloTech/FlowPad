@@ -254,7 +254,10 @@ function hearBank(b, p, gridEl, onEnd) {
     onStop: () => { cells.forEach((c) => c.classList.remove('now')); if (onEnd) onEnd(); },
   });
 }
-/** A banked bar's grid, big: against any of your patterns, and played. */
+/**
+ * A banked bar, everything in one place: its grid big against any of your patterns, heard, put into
+ * a song, tagged, its words changed or copied, or let go.
+ */
 function bankGridSheet(b) {
   let p = bankPat(), playing = false;
   const pats = patternsSorted().filter((x) => x.id !== 'p-blank');
@@ -262,9 +265,16 @@ function bankGridSheet(b) {
     title: b.text.length > 40 ? `${b.text.slice(0, 40).trim()}…` : b.text,
     cls: 'bkgs',
     html: `<p class="msg">${esc([plural(syl.count(b.text), 'syllable'), b.cells.length === 16 ? '16 steps' : b.cells.length === 12 ? 'triplets' : 'fast triplets', usedNote(b) || (b.fileTitle ? `from ${b.fileTitle}` : '')].filter(Boolean).join(' · '))}</p>
+      ${(b.tags || []).length ? `<div class="chips bkg-tags">${b.tags.map((t) => `<span class="tag">${esc(t)}</span>`).join('')}</div>` : ''}
       <div id="bkgg"></div>
       <div class="chips scroll" id="bkgp">${pats.map((x) => `<button class="chip sm" data-pat="${x.id}">${icon('drum', 'sm')}${esc(x.name)}</button>`).join('')}</div>
-      <div class="sheet-actions"><button class="btn" data-a="bkgedit">${icon('edit', 'sm')}Edit words</button><button class="btn primary" data-a="bkgplay">${icon('play', 'sm')}Hear it</button></div>`,
+      <div class="sheet-actions"><button class="btn" data-a="bkgplay">${icon('play', 'sm')}Hear it</button><button class="btn primary" data-a="bkginto">${icon('plus', 'sm')}Into a song</button></div>
+      <div class="bkg-more">
+        <button class="menu-i" data-a="bkgtag">${icon('sparkle')}<span>Tags</span><small>${esc((b.tags || []).join(', ') || 'Punchline, hook, metaphor…')}</small></button>
+        <button class="menu-i" data-a="bkgedit">${icon('edit')}<span>Edit words</span><small>Spread evenly over the bar again</small></button>
+        <button class="menu-i" data-a="bkgcopy">${icon('copy')}<span>Copy words</span></button>
+        <button class="menu-i danger" data-a="bkgdel">${icon('trash')}<span>Delete</span></button>
+      </div>`,
     actions: {
       bkgplay: (btn) => {
         if (playing) { audio.stop(); return; }
@@ -272,6 +282,9 @@ function bankGridSheet(b) {
         btn.innerHTML = `${icon('stop', 'sm')}Stop`;
         hearBank(b, p, $('#bkgg .bgrid', sh.el), () => { playing = false; if (btn.isConnected) btn.innerHTML = `${icon('play', 'sm')}Hear it`; });
       },
+      bkginto: () => { sh.close(); intoSection([b.text], { title: 'Into a song', ids: [b.id] }); },
+      bkgtag: () => { sh.close(); tagSheet(b); },
+      bkgcopy: async () => { try { await navigator.clipboard.writeText(b.text); toast('Copied'); } catch (e) { toast('Clipboard unavailable'); } },
       bkgedit: async () => {
         sh.close();
         const v = await ask({ title: 'Edit bar', value: b.text });
@@ -280,6 +293,12 @@ function bankGridSheet(b) {
         b.text = barView(b.cells).text;
         await saveNow('bars', b);
         rerender();
+      },
+      bkgdel: async () => {
+        sh.close();
+        await bankRemove(b.id);
+        rerender();
+        toast('Bar deleted', { label: 'Undo', fn: async () => { S.bars.push(b); await db.put('bars', b); rerender(); } });
       },
     },
   });
@@ -300,6 +319,16 @@ function bankGridSheet(b) {
   sh.onclose = () => { if (playing) audio.stop(); };
   draw();
 }
+/** A bar typed straight into the bank (no song needed). */
+async function bankNew() {
+  const v = ((await ask({ title: 'New bar', placeholder: 'A line worth keeping', ok: 'Bank it' })) || '').trim();
+  if (!v) return;
+  await bankAdd(SH.spreadCells(v, 'even'), null);
+  sound('save');
+  rerender();
+  toast('Banked');
+}
+GA.bknew = () => bankNew();
 
 function bankItem(b, q = '', pick = null) {
   const used = usedNote(b);
@@ -309,7 +338,7 @@ function bankItem(b, q = '', pick = null) {
   const grid = S.settings.bankGrids ? bankGrid(b) : ''; // Grids on: each bar's steps under its words
   if (pick) return `<li class="row bk-pk${pick.has(b.id) ? ' on' : ''}" data-pk="${b.id}" aria-pressed="${pick.has(b.id)}"><span class="row-ic">${icon(pick.has(b.id) ? 'check' : 'bank')}</span><div class="row-main"><div class="row-t wrap">${hl(b.text, q)}</div><div class="row-s">${tags}${esc(sub)}</div>${grid}</div></li>`;
   const rc = bankColors().get(b.id);
-  return `<li class="row${used ? ' used' : ''}${rc != null ? ' rc' : ''}" data-a="bk" data-id="${b.id}"${rc != null ? ` style="--rc:var(--r${rc})"` : ''}><span class="row-ic">${icon(used ? 'check' : 'bank')}</span><div class="row-main"><div class="row-t wrap">${hl(b.text, q)}</div><div class="row-s">${tags}${esc(sub)}</div>${grid}</div><span class="icon-btn" aria-hidden="true">${icon('more')}</span></li>`;
+  return `<li class="row${used ? ' used' : ''}${rc != null ? ' rc' : ''}" data-a="bk" data-id="${b.id}"${rc != null ? ` style="--rc:var(--r${rc})"` : ''}><span class="row-ic">${icon(used ? 'check' : 'bank')}</span><div class="row-main"><div class="row-t wrap">${hl(b.text, q)}</div><div class="row-s">${tags}${esc(sub)}</div>${grid}</div></li>`;
 }
 
 // ---------- the bank's views and orders ----------
@@ -339,17 +368,17 @@ function bankGroups(view, hits) {
 
 function BarBank() {
   const nUnused = S.bars.filter(bankUnused).length;
-  setTop({ back: '#/', title: 'Bar bank', sub: `${plural(S.bars.length, 'bar')}${S.bars.length ? ` · ${nUnused} unused` : ''}` });
+  setTop({ back: '#/', title: 'Bar bank', sub: `${plural(S.bars.length, 'bar')}${S.bars.length ? ` · ${nUnused} unused` : ''}`, right: `<button class="icon-btn" data-a="bknew" aria-label="New bar" title="Type a bar into the bank">${icon('plus')}</button>` });
   if (!BANK_VIEWS.some(([k]) => k === S.bankView)) S.bankView = 'list';
   const sortName = () => BANK_SORTS.find(([k]) => k === (S.settings.bankSort || 'new'))[1];
   view.innerHTML = `<div class="page no-tabs bkp">
     ${S.bars.length
       ? `<label class="search sm">${icon('search')}<input id="bq" type="search" placeholder="Search your bars" autocomplete="off" aria-label="Search your bars"></label>
         <div class="chips scroll bkv" id="bkv">${BANK_VIEWS.map(([k, l]) => `<button class="chip sm${S.bankView === k ? ' on' : ''}" data-view="${k}" aria-pressed="${S.bankView === k}">${k === 'sound' ? icon('rhyme', 'sm') : ''}${l}</button>`).join('')}</div>
-        <div class="chips bkv bko"><button class="chip sm" id="bks" aria-label="Order">${icon('flow', 'sm')}<span>${sortName()}</span></button><button class="chip sm${S.settings.bankUnused ? ' on' : ''}" id="bku" aria-pressed="${!!S.settings.bankUnused}">Unused only</button><button class="chip sm${S.settings.bankGrids ? ' on' : ''}" id="bkgr" aria-pressed="${!!S.settings.bankGrids}">${icon('drum', 'sm')}Grids</button><span class="grow"></span><button class="chip sm" id="bksel" aria-pressed="false">Select</button></div>
-        ${tagsUsed().length ? `<div class="chips tagf" id="tagf">${tagsUsed().map((t) => `<button class="chip sm" data-tag="${esc(t)}" aria-pressed="false">${esc(t)}</button>`).join('')}</div>` : ''}<div id="bgs"></div><ul class="list" id="bl"></ul>
+        <div class="chips scroll bkv bko"><button class="chip sm" id="bks" aria-label="Order">${icon('flow', 'sm')}<span>${sortName()}</span></button><button class="chip sm${S.settings.bankUnused ? ' on' : ''}" id="bku" aria-pressed="${!!S.settings.bankUnused}">Unused only</button><button class="chip sm${S.settings.bankGrids ? ' on' : ''}" id="bkgr" aria-pressed="${!!S.settings.bankGrids}">${icon('drum', 'sm')}Grids</button><span class="grow"></span><button class="chip sm" id="bksel" aria-pressed="false">Select</button></div>
+        ${tagsUsed().length ? `<div class="chips tagf" id="tagf">${tagsUsed().map((t) => `<button class="chip sm" data-tag="${esc(t)}" aria-pressed="false">${esc(t)}</button>`).join('')}</div>` : ''}<p class="src bk-hint">Tap a bar to see its grid, hear it, tag it or put it in a song.</p><div id="bgs"></div><ul class="list" id="bl"></ul>
         <div class="bk-act" id="bkact" hidden><span id="bkn"></span><span class="grow"></span><button class="btn sm" data-a="bkstag">${icon('sparkle', 'sm')}Tag</button><button class="btn sm" data-a="bksverse">${icon('plus', 'sm')}Verse</button><button class="btn sm danger" data-a="bksdel">${icon('trash', 'sm')}Delete</button></div>`
-      : empty('bank', 'No bars banked yet', 'In a song, tap a bar’s ⋯ and pick Move to bar bank. After a freewrite, the lines you pick can go here too.')}
+      : `${empty('bank', 'No bars banked yet', 'In a song, tap the bookmark on a bar to move it here (or copy it). After a freewrite, the lines you pick can go here too.')}<div class="bk-new"><button class="btn primary" data-a="bknew">${icon('plus', 'sm')}Type a bar in</button></div>`}
   </div>`;
   const list = $('#bl'), q = $('#bq'), gs = $('#bgs');
   if (!list) return;
@@ -540,32 +569,8 @@ function tagSheet(b) {
   draw();
 }
 
-/** A banked bar: its grid, tags, copied, its words changed, or let go (into a song: from the song, Insert from bar bank). */
-GA.bk = (el) => {
-  const b = bankBar(el.dataset.id);
-  if (!b) return;
-  sheet({
-    title: b.text.length > 40 ? `${b.text.slice(0, 40).trim()}…` : b.text,
-    items: [
-      { label: 'See the grid', icon: 'drum', hint: 'Its steps over a beat — and hear it', onClick: () => bankGridSheet(b) },
-      { label: 'Tags…', icon: 'sparkle', hint: (b.tags || []).join(', ') || 'Punchline, hook, metaphor…', onClick: () => tagSheet(b) },
-      { label: 'Copy words', icon: 'copy', onClick: async () => { try { await navigator.clipboard.writeText(b.text); toast('Copied'); } catch (e) { toast('Clipboard unavailable'); } } },
-      { label: 'Edit words', icon: 'edit', hint: 'Spread evenly over the bar again', onClick: async () => {
-        const v = await ask({ title: 'Edit bar', value: b.text });
-        if (!v || v === b.text) return;
-        b.cells = SH.spreadCells(v, 'even');
-        b.text = barView(b.cells).text;
-        await saveNow('bars', b);
-        rerender();
-      } },
-      { label: 'Delete', icon: 'trash', danger: true, onClick: async () => {
-        await bankRemove(b.id);
-        rerender();
-        toast('Bar deleted', { label: 'Undo', fn: async () => { S.bars.push(b); await db.put('bars', b); rerender(); } });
-      } },
-    ],
-  });
-};
+/** A banked bar: tap it for its grid, to hear it, put it in a song, tag it, edit or delete it. */
+GA.bk = (el) => { const b = bankBar(el.dataset.id); if (b) bankGridSheet(b); };
 
 /**
  * Pick a banked bar (for the editor's "Insert from bar bank"). With `prev` (the line it follows) and
@@ -935,7 +940,7 @@ GA.cont = () => {
 // SONG STATUS — Idea → Draft → Done, on the rows and as a filter on the home screen.
 // =====================================================================
 // Not set by hand: a freewrite is an idea, a song is a draft, and it's done when its steps are —
-// every section written and the mix exported (songs marked Done before then stay done).
+// every section written and the lyrics exported (songs marked Done before then stay done).
 const STATUSES = [['idea', 'Idea', 'Just started, or a freewrite'], ['draft', 'Draft', 'Being written and shaped'], ['done', 'Done', 'Every section written, and exported']];
 const statusOf = (f) => (isFreewrite(f) ? 'idea' : f.status === 'done' || songDone(f) ? 'done' : f.status === 'idea' ? 'idea' : 'draft');
 const statusPill = (f) => { const s = statusOf(f); return `<span class="stp st-${s}">${STATUSES.find((x) => x[0] === s)[1]}</span>`; };

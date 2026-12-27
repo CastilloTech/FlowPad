@@ -3,12 +3,10 @@
   'use strict';
   const FP = (window.FP = window.FP || {});
   let ctx = null, out = null, noise = null;
-  let userLat = null; // seconds, measured by the headphone delay test (null = trust the browser)
 
   /**
    * iPhone: a web page's sound is muted by the silent switch unless it says it's playing music
-   * (like the Music app). While recording it says so too, with the mic on. Safari 16.4+; elsewhere
-   * there's no switch to worry about.
+   * (like the Music app). Safari 16.4+; elsewhere there's no switch to worry about.
    */
   function session(type) {
     try { if (navigator.audioSession && navigator.audioSession.type !== type) navigator.audioSession.type = type; } catch (e) { /* not allowed here */ }
@@ -148,7 +146,6 @@
   let voices = null; // the live kit, made with the audio context
 
   // ---------- transport ----------
-  // log: when each step actually sounds ({ t, bar, step, n }), so a recording can be mapped back onto the grid
   // queue: scheduled steps waiting to be shown — handed to onStep on the display's own frames
   const tr = { cfg: null, bar: 0, step: 0, next: 0, timer: null, ending: false, log: [], bpm: 90, queue: [], raf: 0 };
   const listeners = new Set();
@@ -156,14 +153,14 @@
   const state = () => ({ playing: !!tr.cfg, kind: tr.cfg ? tr.cfg.kind : null });
 
   function scheduleStep(c, bar, step, t) {
-    tr.log.push({ t, bar, step, n: c.stepsPerBar });
-    if (tr.log.length > 40000) tr.log.splice(0, 10000);
     if (c.onStep) tr.queue.push({ t, bar, step });
     if (bar < (c.startBar || 0)) {
       // count-in bars (the ones before where it starts): clicks on the beats only
       if (step % c.stepsPerBeat === 0) voices.click(t, step === 0);
       return;
     }
+    tr.log.push({ t, bar, step });
+    if (tr.log.length > 4000) tr.log.splice(0, 1000);
     if (c.beat) c.beat(bar, step, t); // an imported beat starts its loops on bar lines
     if (c.words && step === 0) c.words(bar, t, (c.stepsPerBar * 60) / c.bpm / c.stepsPerBeat); // the bar's syllables, timed within it
     const pat = c.getBar ? c.getBar(bar) : null;
@@ -251,7 +248,6 @@
   }
 
   function latency() {
-    if (userLat != null) return userLat;
     return ctx ? (ctx.outputLatency || 0) + (ctx.baseLatency || 0) : 0;
   }
 
@@ -272,122 +268,6 @@
     srcs.push(src);
     if (click) for (let i = 0; i < bars * 4; i++) voices.click(t0 + i * beat, i % 4 === 0);
     return () => srcs.forEach((x) => { try { x.stop(); } catch (e) { /* done */ } });
-  }
-
-  /**
-   * Mix a take with the beat it was recorded over, offline (faster than real time).
-   * steps: the transport log of the take ({ t, bar, step } in seconds from its start);
-   * getBar(bar) → that bar's drum pattern or null; track: an imported beat
-   * ({ buffer, offset, bars, bpm, rate }) or null; lag: how much later than the beat the voice
-   * landed on the recording (speaker + mic delay). Returns a stereo AudioBuffer.
-   */
-  /**
-   * A take's stems, rendered offline: the beat (drum patterns and / or the imported beat, as heard
-   * while recording) and the vocal — through the vocal chain when given its settings (`chain`, from
-   * a js/mix.js preset). With `original` (the take as recorded), also that, plain, as `raw` — to
-   * compare with. Mixing and mastering them is js/mix.js.
-   * Resolves { beat: [L, R] | null, vocal: [L, R], raw: Float32Array | null, rate }.
-   */
-  async function renderStems({ voice, original = null, steps, getBar, track, lag = 0, songBpm, chain = null, firstBar = 0 }) {
-    const rate = 44100, OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
-    const len = Math.ceil((voice.duration + 0.4) * rate);
-    // the beat: drums through the same bus as live, the imported beat on its bar lines
-    let beat = null;
-    if (getBar || track) {
-      const off = new OAC(2, len, rate);
-      const bus = off.createGain(), comp = off.createDynamicsCompressor();
-      bus.gain.value = 0.85; comp.threshold.value = -12; comp.ratio.value = 4;
-      bus.connect(comp).connect(off.destination);
-      const kit = makeVoices(off, bus, makeNoise(off));
-      const end = voice.duration;
-      let beatOn = false;
-      for (const s of steps) {
-        const t = s.t + lag;
-        if (s.bar < firstBar || t < 0 || t > end) continue; // no count-in clicks in the mix
-        const pat = getBar ? getBar(s.bar) : null;
-        if (pat) for (const k of ['kick', 'snare', 'clap', 'hat', 'open']) { const v = pat[k] && pat[k][s.step]; if (v) kit[k](t, v > 1 ? 1.25 : 1); }
-        // the imported beat, from the right place in it: where the take starts, and on its bar 1 after
-        if (track && s.step === 0 && (s.bar % track.bars === 0 || !beatOn)) {
-          const pos = ((s.bar % track.bars) + track.bars) % track.bars, nb = track.bars - pos;
-          const src = off.createBufferSource(), g = off.createGain();
-          src.buffer = track.buffer;
-          src.playbackRate.value = track.rate || 1;
-          g.gain.value = 0.9;
-          src.connect(g).connect(off.destination);
-          src.start(t, Math.max(0, (track.offset || 0) + (pos * 240) / track.bpm));
-          src.stop(t + (nb * 240) / songBpm);
-          beatOn = true;
-        }
-      }
-      const b = await off.startRendering();
-      beat = [b.getChannelData(0), b.getChannelData(1)];
-    }
-    // the vocal, in the middle of both channels
-    const off = new OAC(2, len, rate);
-    const vs = off.createBufferSource();
-    vs.buffer = voice;
-    if (chain) vocalChain(off, vs, voice, chain).connect(off.destination);
-    else vs.connect(off.destination);
-    vs.start(0);
-    const v = await off.startRendering();
-    let raw = null;
-    if (original) {
-      const o = new OAC(1, len, rate), os = o.createBufferSource();
-      os.buffer = original;
-      os.connect(o.destination);
-      os.start(0);
-      raw = (await o.startRendering()).getChannelData(0);
-    }
-    return { beat, vocal: [v.getChannelData(0), v.getChannelData(1)], raw, rate };
-  }
-
-  /**
-   * The vocal chain's fixed part, for a phone or laptop mic: brought to a steady level first (so the
-   * compressor works the same on a quiet or a loud take), low rumble off, evened out, then a short
-   * room around it. Its tone, phrase levels and "s" sounds are then set from measuring it
-   * (js/mix.js). Returns its output node.
-   */
-  function vocalChain(c, src, voice, { ratio = 3, threshold = -24, room = 0.14, low = 90, high = 0 } = {}) {
-    const lufs = FP.mix ? FP.mix.loudness([voice.getChannelData(0)], voice.sampleRate) : -20;
-    const pre = c.createGain();
-    pre.gain.value = Number.isFinite(lufs) ? Math.min(FP.mix.fromDb(30), FP.mix.fromDb(-18 - lufs)) : 1;
-    const f = (type, freq, gain = 0, Q = 0.707) => { const b = c.createBiquadFilter(); b.type = type; b.frequency.value = freq; b.gain.value = gain; b.Q.value = Q; return b; };
-    const comp = c.createDynamicsCompressor();
-    comp.threshold.value = threshold; comp.knee.value = 8; comp.ratio.value = ratio; comp.attack.value = 0.006; comp.release.value = 0.15;
-    let node = src.connect(pre).connect(f('highpass', low));
-    if (high) node = node.connect(f('lowpass', high)); // lo-fi: a narrower, older-sounding voice
-    node = node.connect(comp);
-    // the room: a short, dark, stereo tail, mixed in low (20 ms in, so the words stay up front)
-    const out = c.createGain(), dry = c.createGain(), wet = c.createGain(), pd = c.createDelay(0.1), verb = c.createConvolver();
-    dry.gain.value = 1; wet.gain.value = room; pd.delayTime.value = 0.02;
-    verb.buffer = roomIR(c, 1.1);
-    node.connect(dry).connect(out);
-    node.connect(pd).connect(f('lowpass', 6500)).connect(verb).connect(wet).connect(out);
-    return out;
-  }
-  /** A room's impulse response: decaying noise, different in each ear. */
-  function roomIR(c, secs) {
-    const n = Math.round(secs * c.sampleRate), ir = c.createBuffer(2, n, c.sampleRate);
-    for (let ch = 0; ch < 2; ch++) {
-      const d = ir.getChannelData(ch);
-      for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.exp((-5 * i) / n) * 0.5;
-    }
-    return ir;
-  }
-
-  /** A 16-bit PCM WAV file from an AudioBuffer. */
-  function encodeWav(buffer) {
-    const ch = buffer.numberOfChannels, len = buffer.length, rate = buffer.sampleRate;
-    const v = new DataView(new ArrayBuffer(44 + len * ch * 2));
-    const w = (o, str) => { for (let i = 0; i < str.length; i++) v.setUint8(o + i, str.charCodeAt(i)); };
-    w(0, 'RIFF'); v.setUint32(4, 36 + len * ch * 2, true); w(8, 'WAVE'); w(12, 'fmt ');
-    v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, ch, true); v.setUint32(24, rate, true);
-    v.setUint32(28, rate * ch * 2, true); v.setUint16(32, ch * 2, true); v.setUint16(34, 16, true);
-    w(36, 'data'); v.setUint32(40, len * ch * 2, true);
-    const data = Array.from({ length: ch }, (_, c) => buffer.getChannelData(c));
-    let o = 44;
-    for (let i = 0; i < len; i++) for (let c = 0; c < ch; c++, o += 2) v.setInt16(o, Math.max(-1, Math.min(1, data[c][i])) * 0x7fff, true);
-    return new Blob([v], { type: 'audio/wav' });
   }
 
   // ---------- imported beats: an audio loop started on bar lines ----------
@@ -441,105 +321,27 @@
       (UI[name] || UI.land).forEach(([n, d], i, all) => voices.note(t + d, KEY[n], i === all.length - 1 ? 0.06 : 0.045, n.endsWith('4') ? 0.14 : 0.1));
     },
     update(patch) { if (tr.cfg) Object.assign(tr.cfg, patch); if (patch.bpm) tr.bpm = patch.bpm; },
-    /** When each step of the last transport run sounded (kept after stop), plus its tempo. */
+    /** When each step of the last run sounded (kept after stop), plus its tempo. */
     timeline: () => ({ log: tr.log.slice(), bpm: tr.bpm }),
     loopAt: (t, o) => { ensure(); loopAt(t, o); },
     decode,
     peakOf,
     guessBpm,
     guessTiming,
-    /** Play a decoded take at audio-clock time t; returns a stop function. */
-    playBuffer(buffer, t, onEnd) {
-      ensure();
-      const src = ctx.createBufferSource();
-      src.buffer = buffer;
-      src.connect(ctx.destination);
-      src.onended = () => onEnd && onEnd();
-      src.start(t);
-      return () => { src.onended = null; try { src.stop(); } catch (e) { /* done */ } };
-    },
     now: () => (ctx ? ctx.currentTime : 0),
-    /** Seconds between a sound being scheduled and heard (and the voice reaching the recorder). */
+    /** Seconds between a sound being scheduled and heard. */
     latency,
-    /** The measured headphone delay in seconds, or null to go back to what the browser reports. */
-    setLatency(s) { userLat = s == null ? null : Math.max(0, Math.min(0.6, s)); },
     clickAt(t, accent) { ensure(); voices.click(t, accent); },
     blipAt(t, strong) { ensure(); voices.blip(t, strong); },
-    session,
     /** Hear a cadence: a bar of clicks, then the cadence's hits as blips over clicks. */
-    previewRhythm({ steps, n = 16, bpm, strong = null }) {
+    previewRhythm({ steps, n = 16, bpm, strong = null, bars = 1 }) {
       ensure();
       stop();
       const beat = 60 / bpm, bar = 4 * beat, t0 = ctx.currentTime + 0.1;
-      for (let i = 0; i < 8; i++) voices.click(t0 + i * beat, i % 4 === 0);
+      for (let i = 0; i < 4 * (1 + bars); i++) voices.click(t0 + i * beat, i % 4 === 0);
       steps.forEach((k) => voices.blip(t0 + bar + (k / n) * bar, strong ? strong.includes(k) : k % (n / 4) === 0));
     },
     previewBeat,
-    renderStems,
-    encodeWav,
     on(fn) { listeners.add(fn); return () => listeners.delete(fn); },
   };
-})();
-
-/* FlowPad — microphone recording */
-(() => {
-  'use strict';
-  const FP = window.FP;
-  let stream = null, mr = null, chunks = [], t0 = 0, t0c = 0, raf = 0, src = null;
-
-  const supported = () => !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder);
-
-  async function start(onLevel) {
-    FP.audio.session('play-and-record'); // the beat keeps playing while the mic is on
-    stream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
-    });
-    const types = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
-    const mime = types.find((m) => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(m));
-    mr = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
-    chunks = [];
-    mr.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
-    const ctx = FP.audio.ensure();
-    mr.start(250);
-    t0 = performance.now();
-    t0c = ctx.currentTime; // the take's 0:00 on the audio clock, to line it up with the beat
-
-    src = ctx.createMediaStreamSource(stream);
-    const an = ctx.createAnalyser();
-    an.fftSize = 1024;
-    src.connect(an);
-    const buf = new Float32Array(an.fftSize);
-    const loop = () => {
-      an.getFloatTimeDomainData(buf);
-      let sum = 0;
-      for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
-      onLevel && onLevel(Math.sqrt(sum / buf.length), (performance.now() - t0) / 1000);
-      raf = requestAnimationFrame(loop);
-    };
-    loop();
-  }
-
-  function stop() {
-    return new Promise((resolve) => {
-      if (!mr) return resolve(null);
-      const rec = mr;
-      rec.onstop = () => {
-        const blob = new Blob(chunks, { type: rec.mimeType || 'audio/webm' });
-        const duration = (performance.now() - t0) / 1000;
-        cleanup();
-        resolve({ blob, duration, mime: blob.type, t0: t0c });
-      };
-      rec.stop();
-    });
-  }
-
-  function cleanup() {
-    FP.audio.session('playback');
-    cancelAnimationFrame(raf);
-    if (src) { try { src.disconnect(); } catch (e) { /* ignore */ } }
-    if (stream) stream.getTracks().forEach((t) => t.stop());
-    stream = null; mr = null; src = null; chunks = [];
-  }
-
-  FP.rec = { supported, start, stop, isRecording: () => !!mr };
 })();

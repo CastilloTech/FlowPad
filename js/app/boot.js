@@ -26,9 +26,14 @@ async function load() {
   }
   const [projects, folders, files, patterns] = await Promise.all(['projects', 'folders', 'files', 'patterns'].map((s) => db.all(s)));
   const st = kv.find((x) => x.id === 'settings');
-  const fl = kv.find((x) => x.id === 'flows');
-  S.flows = fl ? fl.list : [];
   S.templates = (kv.find((x) => x.id === 'templates') || {}).list || [];
+  // rhythms saved before Rhythm went: kept, as templates
+  const fl = kv.find((x) => x.id === 'flows');
+  if (fl && fl.list && fl.list.length) {
+    S.templates = [...S.templates, ...flowsAsTemplates(fl.list, S.templates)];
+    await db.put('kv', { id: 'templates', list: S.templates });
+    await db.del('kv', 'flows');
+  }
   S.phrases = (kv.find((x) => x.id === 'phrases') || {}).list || [];
   const rp = kv.find((x) => x.id === 'reps');
   S.reps = rp && rp.days ? rp : { id: 'reps', days: {}, start: null };
@@ -69,7 +74,6 @@ words.setCorpus(() => S.files.map((f) => (f.brief ? `${f.text}\n${[f.brief.topic
     return;
   }
   syl.online = S.settings.online;
-  audio.setLatency(S.settings.latencyMs != null ? S.settings.latencyMs / 1000 : null); // the measured headphone delay
   S.settings.opens = (S.settings.opens || 0) + 1;
   saveSettings();
   applyTheme();

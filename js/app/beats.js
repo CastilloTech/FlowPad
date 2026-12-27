@@ -461,7 +461,7 @@ function beatMenu(b, after) {
       { label: 'Tags & mood…', icon: 'sparkle', hint: (b.tags || []).join(', ') || 'Dark, chill, hype…', onClick: () => beatTagSheet(b, after) },
       { label: b.fav ? 'Unfavourite' : 'Favourite', icon: 'check', onClick: async () => { b.fav = !b.fav; await db.put('beats', b); after(); } },
       { label: 'Rename', icon: 'edit', onClick: async () => { const nm = await ask({ title: 'Rename beat', value: b.name }); if (nm) { b.name = nm; await db.put('beats', b); beatLite(b); after(); } } },
-      { label: u.songs.length ? `On ${plural(u.songs.length, 'song')}` : 'Not on a song yet', icon: 'project', hint: u.songs.length ? `${u.done ? `${u.done} done · ` : ''}takes and songs` : 'Write one on it', onClick: () => beatStats(b) },
+      { label: u.songs.length ? `On ${plural(u.songs.length, 'song')}` : 'Not on a song yet', icon: 'project', hint: u.songs.length ? `${u.done ? `${u.done} done · ` : ''}open one` : 'Write one on it', onClick: () => beatStats(b) },
       { label: 'Read it again', icon: 'loop', hint: S.settings.beatHQ ? 'With high-accuracy drums' : 'Tempo kept; drums, key and the rest again', onClick: () => beatJob(b.name, async () => { await analyseBeat(b, null, { redo: true }); }) },
       { label: 'Delete beat', icon: 'trash', danger: true, hint: u.songs.length ? `${plural(u.songs.length, 'song')} go back to drum patterns` : '', onClick: () => deleteBeat(b, after) },
     ],
@@ -501,14 +501,13 @@ function beatTagSheet(b, after) {
   sh.onclose = after;
   draw();
 }
-/** Where a beat's been used: its songs (open one), how many takes, which are done. */
+/** Where a beat's been used: its songs (open one), which are done. */
 async function beatStats(b) {
   const u = beatUse(b.id);
   if (!u.songs.length) { demoSetup({ track: b.id }); return; }
-  const takes = (await Promise.all(u.songs.map((f) => db.byIndex('recordings', 'fileId', f.id)))).map((r) => r.length);
   sheet({
     title: `On ${plural(u.songs.length, 'song')}`,
-    items: u.songs.sort(byUpd).map((f, i) => ({ label: f.title, icon: isFreewrite(f) ? 'pen' : 'file', hint: [statusOf(f) === 'done' ? 'Done' : '', takes[u.songs.indexOf(f)] ? plural(takes[u.songs.indexOf(f)], 'take') : '', `${ago(f.updated)}`].filter(Boolean).join(' · '), onClick: () => go(`#/e/${f.id}`) })),
+    items: u.songs.sort(byUpd).map((f, i) => ({ label: f.title, icon: isFreewrite(f) ? 'pen' : 'file', hint: [statusOf(f) === 'done' ? 'Done' : '', `${ago(f.updated)}`].filter(Boolean).join(' · '), onClick: () => go(`#/e/${f.id}`) })),
   });
 }
 async function deleteBeat(b, after) {
