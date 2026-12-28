@@ -14,6 +14,9 @@ import scenarios from './scenarios.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url)), root = join(here, '..', '..');
 const helpers = readFileSync(join(here, 'page-helpers.js'), 'utf8');
+// E2E_NO_AUDIO=1: the page's audio clock stands still, as on a CI machine with no sound output
+// (where the publish workflow runs) — to see a scenario through there before pushing
+const noAudio = process.env.E2E_NO_AUDIO ? ';(() => { const c = FP.audio.ensure(); c.suspend(); c.resume = async () => {}; E2E.audioRuns = async () => false; })();' : '';
 const filter = process.argv[2] || '';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -47,14 +50,14 @@ async function runIn(page, sc) {
   await page.goto(url);
   // a fresh profile sets up its storage first; wait for the library to appear
   await page.eval(async () => { for (let i = 0; i < 80 && !document.querySelector('.row'); i++) await new Promise((r) => setTimeout(r, 100)); });
-  await page.eval(helpers);
+  await page.eval(helpers + noAudio);
   const reloaded = sc.after && page.nextLoad(); // armed before the scenario reloads the page
   let r = await page.eval(`(${asFunction(sc.run)})()`);
   if (sc.after && !(r && r.skipped)) {
     // the scenario reloaded the page (a second visit): carry on there once it has loaded and shows the library
     await Promise.race([reloaded, sleep(15000)]);
     await page.eval(async () => { for (let i = 0; i < 80 && !document.querySelector('.row'); i++) await new Promise((res) => setTimeout(res, 100)); });
-    await page.eval(helpers);
+    await page.eval(helpers + noAudio);
     r = { ...r, ...(await page.eval(`(${asFunction(sc.after)})()`)) };
   }
   if (r && r.skipped) return { skipped: r.skipped };

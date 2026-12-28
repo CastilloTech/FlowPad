@@ -552,7 +552,8 @@ export default [
       let saved = null;
       window.download = (name, blob) => { saved = { name, blob }; };
       document.querySelector('[data-a="settings"]').click(); await sleep(300);
-      document.querySelector('#exp').click(); await sleep(400);
+      document.querySelector('#exp').click();
+      await E2E.until(() => menu(/^Lyrics only/), 10000); // the sheet reads the stored audio first
       const top = () => [...document.querySelectorAll('.sheet')].pop();
       const out = { choices: [...top().querySelectorAll('.menu-i span')].map((x) => x.textContent), hint: top().querySelector('.menu-i small')?.textContent };
       menu(/Everything/).click();
@@ -577,15 +578,18 @@ export default [
       // recording is gone: Back up offers to clear the old takes out
       closeAllSheets(); await sleep(300);
       document.querySelector('[data-a="settings"]').click(); await sleep(300);
-      document.querySelector('#exp').click(); await sleep(400);
-      out.delHint = menu(/Delete old recordings/)?.querySelector('small')?.textContent;
-      menu(/Delete old recordings/).click(); await sleep(400);
-      top().querySelector('[data-a="yes"]').click(); await sleep(500);
+      document.querySelector('#exp').click();
+      const del = await E2E.until(() => menu(/Delete old recordings/), 10000); // the sheet reads the stored audio first
+      out.delHint = del?.querySelector('small')?.textContent;
+      del.click();
+      (await E2E.until(() => top().querySelector('[data-a="yes"]'), 5000)).click();
+      for (let i = 0; i < 50 && (await FP.db.all('recordings')).length; i++) await sleep(100);
       out.takesLeft = (await FP.db.all('recordings')).length;
       out.beatKept = !!(await FP.db.get('beats', 'b-test'));
       closeAllSheets(); await sleep(300);
       document.querySelector('[data-a="settings"]').click(); await sleep(300);
-      document.querySelector('#exp').click(); await sleep(400);
+      document.querySelector('#exp').click();
+      await E2E.until(() => menu(/^Lyrics only/), 10000);
       out.choicesAfter = [...top().querySelectorAll('.menu-i span')].map((x) => x.textContent);
       closeAllSheets(); await sleep(300);
       return out;
@@ -1357,13 +1361,18 @@ export default [
       await alt('KeyR');
       out.altR = S.panel;
       await alt('KeyR');
-      const playing = (want) => E2E.until(() => FP.audio.state().playing === want, 8000).then((v) => !!v);
-      await alt('KeyP');
-      out.altP = await playing(true);
-      await alt('KeyP');
-      out.altP2 = !(await playing(false));
-      await alt('KeyH');
-      out.altH = await playing(true);
+      // playback only where the audio clock runs (some CI machines have no audio output)
+      out.audio = await E2E.audioRuns();
+      if (out.audio) {
+        bars()[0].querySelectorAll('.cell')[0].click(); await sleep(250);
+        const playing = (want) => E2E.until(() => FP.audio.state().playing === want, 8000).then((v) => !!v);
+        await alt('KeyP');
+        out.altP = await playing(true);
+        await alt('KeyP');
+        out.altP2 = !(await playing(false));
+        await alt('KeyH');
+        out.altH = await playing(true);
+      }
       FP.audio.stop(); await sleep(200);
       document.querySelector('#cin').blur(); await sleep(150);
       // ? lists them all
@@ -1400,9 +1409,11 @@ export default [
       assert.equal(r.undone, 3);
       assert.deepEqual(r.newLine, { banked: 2, sheet: false }, 'a new line: no question');
       assert.equal(r.altR, 'rhymes');
-      assert.equal(r.altP, true);
-      assert.equal(r.altP2, false);
-      assert.equal(r.altH, true, 'Alt+H hears the bar');
+      if (r.audio) {
+        assert.equal(r.altP, true);
+        assert.equal(r.altP2, false);
+        assert.equal(r.altH, true, 'Alt+H hears the bar');
+      }
       assert.equal(r.help.title, 'Keyboard shortcuts');
       assert.deepEqual(r.help.heads, ['Writing in a step', 'The bar you’re in', 'The song']);
       for (const k of ['Alt+B', 'Alt+T', 'Alt+H', 'Alt+P', 'Alt+R', 'Alt+↑', '?']) assert.ok(r.help.keys.includes(k), k);
