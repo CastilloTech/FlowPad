@@ -6,6 +6,7 @@
  */
 (() => {
   'use strict';
+  /** @type {any} */
   const FP = (window.FP = window.FP || {});
   const LEX_KEY = 'fp.lex.v1';
   const API = 'https://api.datamuse.com/words';

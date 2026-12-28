@@ -4,6 +4,7 @@
  */
 (() => {
   'use strict';
+  /** @type {any} */
   const FP = (window.FP = window.FP || {});
   const API = 'https://api.datamuse.com/words';
   const mem = new Map();

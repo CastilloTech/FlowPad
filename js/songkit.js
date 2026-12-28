@@ -3,6 +3,7 @@
  */
 (() => {
   'use strict';
+  /** @type {any} */
   const FP = (window.FP = window.FP || {});
 
   // ---------- a song brief: the words it leans on ----------
@@ -68,5 +69,42 @@
     return out.sort((a, z) => z.score - a.score);
   }
 
-  FP.kit = { briefWords, briefHits, briefPrompts, scoreBars };
+  // ---------- a line you nearly have already ----------
+  const lineWords = (t) => String(t || '').toLowerCase().replace(/[’']/g, '').replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter(Boolean);
+  /** One letter apart (added, dropped or changed): "night" / "nights", "goin" / "going". */
+  function oneOff(a, b) {
+    if (a === b) return true;
+    if (Math.min(a.length, b.length) < 3 || Math.abs(a.length - b.length) > 1) return false;
+    let i = 0, j = 0, d = 0;
+    while (i < a.length && j < b.length) {
+      if (a[i] === b[j]) { i++; j++; continue; }
+      if (++d > 1) return false;
+      if (a.length > b.length) i++; else if (b.length > a.length) j++; else { i++; j++; }
+    }
+    return d + (a.length - i) + (b.length - j) <= 1;
+  }
+  /**
+   * How much two lines repeat each other, 0–1, or 0 when they're different lines: word-level edits
+   * (a word one letter off counts half), case and punctuation ignored. A changed end word is a new
+   * line in rap (a new rhyme), so then they have to be nearly the same all through.
+   */
+  function alike(a, b) {
+    const x = lineWords(a), y = lineWords(b);
+    if (!x.length || !y.length) return 0;
+    if (x.join(' ') === y.join(' ')) return 1;
+    let prev = Array.from({ length: y.length + 1 }, (_, j) => j);
+    for (let i = 1; i <= x.length; i++) {
+      const row = [i];
+      for (let j = 1; j <= y.length; j++) {
+        const sub = x[i - 1] === y[j - 1] ? 0 : oneOff(x[i - 1], y[j - 1]) ? 0.5 : 1;
+        row[j] = Math.min(prev[j] + 1, row[j - 1] + 1, prev[j - 1] + sub);
+      }
+      prev = row;
+    }
+    const score = 1 - prev[y.length] / Math.max(x.length, y.length);
+    const sameEnd = oneOff(x[x.length - 1], y[y.length - 1]);
+    return score >= (sameEnd ? 0.75 : 0.9) ? Math.round(score * 100) / 100 : 0;
+  }
+
+  FP.kit = { briefWords, briefHits, briefPrompts, scoreBars, alike };
 })();

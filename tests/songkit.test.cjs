@@ -36,3 +36,15 @@ test('fill this bar: a rhyme beats the length, the length and the brief break ti
   assert.equal(withPocket[0].b.id, 'plain');
   assert.ok(withPocket[0].why.includes('stresses on the beat'));
 });
+
+test('alike: a line you nearly have already, not one that just starts the same', () => {
+  assert.equal(K.alike('City lights glow all night', 'city lights, glow all night!'), 1, 'case and punctuation ignored');
+  assert.ok(K.alike('city lights glow all night', 'city lights glowing all night') >= 0.75, 'one word changed');
+  assert.ok(K.alike('I been goin all night', 'I been going all nights') >= 0.75, 'words a letter off count half');
+  assert.equal(K.alike('we ride till the morning', 'we ride till the morning comes'), 0, 'a word added on the end: a new rhyme');
+  assert.ok(K.alike('yeah we ride till the morning', 'we ride till the morning') >= 0.75, 'a word added in front');
+  assert.equal(K.alike('I been on the road all night', 'I been on the road all day'), 0, 'a new end word is a new line');
+  assert.equal(K.alike('keep it moving', 'keep it real'), 0);
+  assert.equal(K.alike('never stop until the light', 'I been on the road all night'), 0);
+  assert.equal(K.alike('', 'anything'), 0);
+});

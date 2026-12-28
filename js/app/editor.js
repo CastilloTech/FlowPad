@@ -91,8 +91,6 @@ function Editor(id) {
     <div class="write-meta">
       <button class="stat" id="stat" data-a="stats" aria-label="Song stats and syllable target"></button>
       <span class="ur"><button class="icon-btn" id="bundo" data-a="undo" aria-label="Undo" title="Undo (Ctrl+Z)" disabled>${icon('undo')}</button><button class="icon-btn" id="bredo" data-a="redo" aria-label="Redo" title="Redo (Ctrl+Shift+Z)" disabled>${icon('redo')}</button></span>
-      <button class="chip sm" data-a="flow" aria-label="Flow mode: write without stopping">${icon('pen', 'sm')}Flow</button>
-      <button class="chip sm" data-a="fdef" aria-label="Song beat">${icon('drum', 'sm')}<span id="songbeat">${esc(patName(f.beat.def))}</span></button>
     </div>
     <button class="brief-l" id="briefl" data-a="brief" hidden></button>
     <nav class="smap" id="smap" aria-label="Sections" hidden></nav>
@@ -123,7 +121,7 @@ function Editor(id) {
     tbar.addEventListener('mousedown', (e) => { if (e.target !== inp) e.preventDefault(); });
   }
   const zoom = () => clamp(S.settings.zoom || 1, 0.8, 1.6);
-  let hitsFor = () => null; // the imported beat's drums under a bar (set once the audio side is up)
+  let hitsFor = (_n) => null; // the imported beat's drums under a bar (set once the audio side is up)
   gs.style.setProperty('--cz', zoom());
   const rows = f.sheet;
   const openedAs = versionKey(f); // to tell, on leaving, whether this session changed the song
@@ -332,7 +330,7 @@ function Editor(id) {
     if (row.guide) flags.push('<span class="gtag guide">guide</span>');
     if (rep >= 3) flags.push(`<span class="rp">≡${rep}</span>`);
     if (pk && pk.off.length) flags.push(`<span class="pk">${pk.inPocket}/${pk.stressed}</span>`);
-    if (shp) flags.push(`<span class="tp${tc && tc.miss.length ? ' off' : ''}">${!tc ? 'S w R' : tc.miss.length ? `${tc.miss.length} off` : tc.todo.length ? `${tc.todo.length} to go` : '✓'}${blk > 4 ? ' · vary?' : ` · ${blk}/4`}</span>`);
+    if (shp) flags.push(`<span class="tp${tc && tc.miss.length ? ' off' : ''}">${!tc ? 'S w R' : tc.miss.length ? `${tc.miss.length} off` : tc.todo.length ? `${tc.todo.length} to go` : '✓'}${blk <= 4 ? ` · ${blk}/4` : ''}</span>`);
     if (er && er.miss) flags.push('<span class="er">no rhyme</span>');
     const twarn = (tc && tc.miss.length) || blk > 4 || (er && er.miss);
     const bx = flags.length ? `<button class="bx${rep >= 3 || (pk && pk.off.length) || twarn ? ' warn' : ''}" data-a="bar-info" data-n="${n}" aria-label="About bar ${n}">${flags.join('')}</button>` : '';
@@ -347,7 +345,7 @@ function Editor(id) {
     return {
       kind: 'bar',
       N,
-      head: `<span class="bgrip" title="Drag to move this bar" aria-hidden="true">${icon('grip')}</span><button class="bar-n" data-a="hear-bar" aria-label="Hear bar ${n}" title="Hear this bar">${n}</button>${pat}<span class="grow"></span>${bx}<span class="cnt${miss ? (off > 0 ? ' hi' : ' lo') : ''}"${miss ? ` title="${off > 0 ? off + ' over' : -off + ' under'} the ${f.target}-syllable target"` : ''}>${cnt} syl${miss ? ` <b>${off > 0 ? '+' : '−'}${Math.abs(off)}</b>` : ''}</span><button class="icon-btn bi-ic bbk${inBank(v.text) ? ' on' : ''}" data-a="bar-bank" data-n="${n}" aria-label="${v.text ? `Bar ${n} to the bar bank` : `Fill bar ${n} from the bar bank`}" title="${v.text ? 'Move or copy to the bar bank' : 'Fill from the bar bank'}">${icon('bank')}</button><button class="icon-btn bi-ic btp${shp ? ' on' : ''}" data-a="bar-tpl" data-n="${n}" aria-label="Bar ${n} template" title="Use or save a template">${icon('tpl')}</button><button class="icon-btn bm" data-a="bar-menu" data-n="${n}" aria-label="Bar ${n} options">${icon('more')}</button>`,
+      head: `<span class="bgrip" title="Drag to move this bar" aria-hidden="true">${icon('grip')}</span><button class="bar-n" data-a="hear-bar" aria-label="Hear bar ${n}" title="Hear this bar">${n}</button>${pat}<span class="grow"></span>${bx}<span class="cnt${miss ? (off > 0 ? ' hi' : ' lo') : ''}"${miss ? ` title="${off > 0 ? off + ' over' : -off + ' under'} the ${f.target}-syllable target"` : ''}>${cnt} syl${miss ? ` <b>${off > 0 ? '+' : '−'}${Math.abs(off)}</b>` : ''}</span><button class="icon-btn bi-ic bbk${inBank(v.text) ? ' on' : ''}" data-a="bar-bank" data-n="${n}" aria-label="${v.text ? `Bar ${n} to the bar bank` : `Fill bar ${n} from the bar bank`}" title="${v.text ? 'Move or copy to the bar bank' : 'Fill from the bar bank'} (Alt+B)">${icon('bank')}</button><button class="icon-btn bi-ic btp${shp ? ' on' : ''}" data-a="bar-tpl" data-n="${n}" aria-label="Bar ${n} template" title="Use or save a template (Alt+T)">${icon('tpl')}</button><button class="icon-btn bm" data-a="bar-menu" data-n="${n}" aria-label="Bar ${n} options">${icon('more')}</button>`,
       line: v.text ? lineHTML(v.text, color, mk, v) : '<span class="ph-t2">Tap a step to write</span>',
       grid: range(N).map((k) => {
         const raw = (row.cells[k] || '').trim();
@@ -885,6 +883,23 @@ function Editor(id) {
     coachNext(r);
   }
 
+  /** Alt + a letter, in a step (by key position, so a Mac's Option letters work too). See shortcutsSheet. */
+  const ALT_KEYS = {
+    KeyB: (r) => { inp.blur(); bankSheet(r); },
+    KeyT: (r) => { inp.blur(); templateSheet(r); },
+    KeyH: (r) => hearBar(r),
+    KeyR: () => togglePanel('rhymes'),
+    KeyP: () => VA.dplay(),
+  };
+  // ? (outside a step or field) lists the keys
+  const onHelpKey = (e) => {
+    if (e.key !== '?' || e.ctrlKey || e.metaKey || e.altKey || openSheets.length) return;
+    const t = e.target;
+    if (t === inp || (t.matches && t.matches('input, textarea, select, [contenteditable="true"]'))) return;
+    e.preventDefault();
+    shortcutsSheet();
+  };
+  document.addEventListener('keydown', onHelpKey);
   inp.addEventListener('keydown', (e) => {
     if (!cur) return;
     const s = inp.selectionStart, en = inp.selectionEnd;
@@ -894,6 +909,7 @@ function Editor(id) {
     else if (e.key === 'ArrowRight' && s === inp.value.length) { e.preventDefault(); step(1); }
     else if (e.key === 'ArrowLeft' && s === 0 && en === 0) { e.preventDefault(); step(-1); }
     else if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { e.preventDefault(); nudgeBar(cur.r, e.key === 'ArrowUp' ? -1 : 1); }
+    else if (e.altKey && !e.ctrlKey && !e.metaKey && ALT_KEYS[e.code]) { e.preventDefault(); ALT_KEYS[e.code](cur.r); }
     else if (e.key === 'ArrowDown') { e.preventDefault(); vert(1); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); vert(-1); }
     else if (e.key === 'Escape') inp.blur();
@@ -1140,136 +1156,121 @@ function Editor(id) {
   dock.addEventListener('touchmove', onChipTouch, { passive: false });
   dock.addEventListener('click', swallowClick, true);
 
-  // ----- drag a bar by its ≡: drop it between any two bars, in any section (one Undo) -----
-  // Made to be steady, not twitchy: a touch lifts the bar after a short hold (a mouse after a
-  // small move), the drop line only jumps to a new gap once you're clearly nearer it, and the page
-  // scrolls gently near the edges — faster the further in you push.
-  const BD_HOLD = 180, BD_MOVE = 10, BD_STICK = 14, BD_EDGE = 70, BD_MAXV = 7;
-  const bd = { row: null, el: null, ghost: null, mark: null, sy: 0, y: 0, dy: 0, on: false, slot: null, raf: 0, frame: 0, t0: 0, touch: false, hold: 0 };
-  box.addEventListener('pointerdown', (e) => {
-    const g = e.target.closest('.bgrip');
-    if (!g || e.button > 0) return;
-    e.preventDefault();
-    const el = g.closest('.blk.bar');
-    Object.assign(bd, { row: rows[rowOf(el)], el, sy: e.clientY, y: e.clientY, on: false, slot: null, t0: performance.now(), touch: e.pointerType !== 'mouse' });
-    // touch: hold still a moment and it lifts (with a buzz), ready to move
-    clearTimeout(bd.hold);
-    if (bd.touch) { el.classList.add('bhold'); bd.hold = setTimeout(() => { if (bd.row && !bd.on) { el.classList.remove('bhold'); bdStart(); bdPlace(); } }, BD_HOLD); }
-  });
-  /** Where a dragged bar can land: before any bar, after a label (a section's start), after a section's last bar. */
-  function barSlots() {
-    const out = [];
-    for (const b of box.querySelectorAll('.blk[data-r]')) {
-      const r = +b.dataset.r, x = rows[r];
-      if (!x || x.type === 'blank') continue;
-      const rc = b.getBoundingClientRect();
-      if (x.type === 'label') { out.push({ y: rc.bottom + 2, ref: x, before: false }); continue; }
-      out.push({ y: rc.top - 2, ref: x, before: true });
-      let n = r + 1;
-      while (n < rows.length && rows[n].type === 'blank') n++;
-      if (n >= rows.length || rows[n].type === 'label') out.push({ y: rc.bottom + 2, ref: x, before: false });
+  // ---------------- moving bars: drag, Alt+↑/↓, Rearrange (js/app/editor-arrange.js) ----------------
+  let TA = null; // set up with the audio side, below
+  const nudgeBar = (...a) => TA.nudgeBar(...a);
+  const rearrange = (...a) => TA.rearrange(...a);
+  // ----- filling a bar from the bank -----
+  /** The words of the last written bar above row i (what a bar put at i would follow). */
+  function lineBefore(i) {
+    for (let x = i - 1; x >= 0; x--) {
+      if (rows[x].type === 'label') return '';
+      if (rows[x].type === 'bar' && rows[x].cells.some((c) => c.trim())) return barView(rows[x].cells).text;
     }
-    return out;
+    return '';
   }
-  function bdPlace() {
-    bd.frame = 0;
-    if (!bd.on) return;
-    bd.ghost.style.transform = `translateY(${bd.y - bd.dy}px)`;
-    let best = null, keep = null;
-    for (const s of barSlots()) {
-      if (!best || Math.abs(s.y - bd.y) < Math.abs(best.y - bd.y)) best = s;
-      if (bd.slot && s.ref === bd.slot.ref && s.before === bd.slot.before) keep = s;
+  /**
+   * A banked bar into the song: into bar r if it's empty, otherwise just below it. It stays in the
+   * bank, marked as in this song. fit: its words put onto this bar's drums.
+   */
+  function insertFromBank(r, b, { fit = false } = {}) {
+    if (!b || ed.gone) return;
+    let i = r;
+    if (!rows[r].cells.some((c) => c.trim())) rows[r] = bankRow(b);
+    else { i = r + 1; rows.splice(i, 0, bankRow(b)); if (cur && cur.r > r) cur.r++; if (nowLine > r) nowLine++; }
+    if (fit) rows[i].cells = fitCells(b.text, i);
+    commit();
+    bankUse(b, f);
+    toast(`Bar added from the bank${fit ? ', fitted to the beat' : ''}`, { label: 'Undo', fn: undo });
+  }
+  /**
+   * Banked bars into the section that starts after label row `at`: into its empty bars first, then
+   * as new bars at its end — fitted to the beat if asked. Returns how many went in.
+   */
+  function placeBank(at, list, fit) {
+    let z = at;
+    while (z + 1 < rows.length && rows[z + 1].type !== 'label') z++;
+    let n = 0;
+    for (const b of list) {
+      let i = -1;
+      for (let x = at + 1; x <= z; x++) if (rows[x].type === 'bar' && !rows[x].cells.some((c) => c.trim())) { i = x; break; }
+      if (i < 0) {
+        // after the section's last bar (a blank line at its end stays at the end)
+        i = z + 1;
+        while (i - 1 > at && rows[i - 1].type === 'blank') i--;
+        rows.splice(i, 0, newBarRow());
+        if (cur && cur.r >= i) cur.r++;
+        if (nowLine >= i) nowLine++;
+        z++;
+      }
+      rows[i] = bankRow(b);
+      if (fit) rows[i].cells = fitCells(b.text, i);
+      n++;
     }
-    // stay on the gap it's showing until another is clearly nearer
-    if (keep && best !== keep && Math.abs(keep.y - bd.y) - Math.abs(best.y - bd.y) < BD_STICK) best = keep;
-    bd.slot = best;
-    const still = !best || best.ref === bd.row || bdIndex() === rows.indexOf(bd.row);
-    bd.mark.hidden = still;
-    if (best && !still) {
-      const br = box.getBoundingClientRect();
-      Object.assign(bd.mark.style, { left: `${br.left}px`, width: `${br.width}px`, transform: `translateY(${best.y - 2}px)` });
+    return n;
+  }
+  /** The bars of row r's section: [first row, last row]. */
+  const secOf = (r) => { let a = r; while (a > 0 && rows[a - 1].type !== 'label') a--; let z = r; while (z + 1 < rows.length && rows[z + 1].type !== 'label') z++; return [a, z]; };
+  /**
+   * Banked bars for empty bar r, best first (FP.kit.scoreBars): a rhyme for the bar before it in its
+   * section, the length (its guide's slots, the song's target, or its section's usual), its stresses
+   * on this bar's drums once fitted, the song brief. Bars already in the song are left out.
+   */
+  function fillPicks(r) {
+    if (!S.bars.length || !isBarRow(r)) return [];
+    const prevText = lineBefore(r), prev = prevText ? lastWordOf(prevText) : '';
+    const [a, z] = secOf(r);
+    const lens = rows.slice(a, z + 1).filter((x) => x.type === 'bar' && x.cells.some((c) => c.trim())).map((x) => syl.count(barView(x.cells).text)).sort((p, q) => p - q);
+    const want = rows[r].guide ? rows[r].guide.length : f.target || (lens.length >= 2 ? lens[lens.length >> 1] : null);
+    const inSong = new Set(f.text.split('\n').map((l) => l.trim().toLowerCase()));
+    const ctx = {
+      prev, want, rhyme: rhymeMatch, lastWord: lastWordOf, count: (t) => syl.count(t), brief: briefSet(f),
+      skip: (b) => inSong.has(b.text.trim().toLowerCase()),
+    };
+    const list = S.bars.map((b) => ({ id: b.id, text: b.text, unused: bankUnused(b) }));
+    // the stresses on the beat (fitting each bar is the costly part): only for the leading ones
+    const st = barSteps(f, r), d = f.track && !f.track.drums ? hitsFor(ord(r)) : st;
+    const drums = d && new Set(range(16).filter((x) => ['kick', 'snare', 'clap'].some((t) => d[t] && d[t][x])));
+    const pocket = (text) => { const p = FP.cadence.pocket(barView(fitCells(text, r)).cls, drums); return p.stressed ? p.inPocket / p.stressed : null; };
+    const first = FP.kit.scoreBars(list, ctx).slice(0, 24).map((x) => x.b);
+    return FP.kit.scoreBars(first, { ...ctx, pocket }).map((x) => ({ ...x, b: bankBar(x.b.id) })).filter((x) => x.b);
+  }
+  /**
+   * Fill…: every way in from the bar bank, in one place. r: a bar, or a section's label (its first
+   * empty bar, then). The section's empty bars in one go (unused bars in rhyming pairs), the best
+   * fits for this bar (the rhyme, the length, the beat, the brief — with why), or the whole bank.
+   */
+  function fillMenu(r) {
+    if (!S.bars.length) { toast('Your bar bank is empty — bank a few bars first'); return; }
+    if (rows[r].type === 'label') {
+      let first = -1, last = -1;
+      for (let x = r + 1; x < rows.length && rows[x].type !== 'label'; x++) if (rows[x].type === 'bar') { last = x; if (first < 0 && !rows[x].cells.some((c) => c.trim())) first = x; }
+      if (first < 0 && last < 0) { fillFromBank(r); return; }
+      r = first >= 0 ? first : last;
     }
+    const at = labelAbove(r), empty = !rows[r].cells.some((c) => c.trim());
+    let empties = 0;
+    for (let x = at + 1; at >= 0 && x < rows.length && rows[x].type !== 'label'; x++) if (rows[x].type === 'bar' && !rows[x].cells.some((c) => c.trim())) empties++;
+    const picks = empty ? fillPicks(r).slice(0, 6) : [];
+    const fit = S.settings.bankFit !== false;
+    const sh = sheet({
+      title: 'Fill',
+      html: `${at >= 0 && empties >= 2 ? `<button class="menu-i" data-a="fsec">${icon('bank')}<span>Fill ${esc(rows[at].text)}’s ${empties} empty bars</span><small>Unused bars in rhyming pairs${/hook|chorus/i.test(rows[at].text) ? ', Hook bars first' : ''}${f.target ? `, near ${f.target} syllables` : ''}</small></button>` : ''}
+        ${picks.length ? `<div class="sec-h">Best fit for bar ${ord(r) + 1}</div><ul class="list">${picks.map((x, i) => `<li class="row" data-fill="${i}"><span class="row-ic">${icon(i === 0 ? 'sparkle' : 'bank')}</span><div class="row-main"><div class="row-t wrap">${esc(x.b.text)}</div><div class="row-s">${x.why.map((t) => `<span class="tag fit">${esc(t)}</span>`).join('')}${esc(usedNote(x.b) || plural(syl.count(x.b.text), 'syllable'))}</div></div></li>`).join('')}</ul>` : ''}
+        <button class="menu-i" data-a="fall">${icon('search')}<span>Pick from the whole bank…</span><small>${empty ? 'Into this bar' : 'Below this bar'} · search, unused only</small></button>
+        <p class="src">${fit ? 'Fitted to the beat as it goes in' : 'Goes in as it was written'} · change it in the bank’s “Fit to the beat”</p>`,
+      actions: {
+        fsec: () => { sh.close(); fillFromBank(at); },
+        fall: () => { sh.close(); bankPick((b, o) => insertFromBank(r, b, o), { prev: lineBefore(r + (empty ? 0 : 1)), target: f.target }); },
+      },
+    });
+    sh.el.addEventListener('click', (e) => {
+      const li = e.target.closest('[data-fill]');
+      if (!li) return;
+      sh.close();
+      insertFromBank(r, picks[+li.dataset.fill].b, { fit });
+    });
   }
-  /** The row index the dragged bar would end up at. */
-  function bdIndex() {
-    const s = bd.slot, next = rows.filter((x) => x !== bd.row);
-    const at = next.indexOf(s.ref);
-    return s.before ? at : at + 1;
-  }
-  const bdScroll = () => {
-    bd.raf = 0;
-    if (!bd.on) return;
-    const top = (gs.getBoundingClientRect().top > 0 ? gs.getBoundingClientRect().top : 100) + BD_EDGE, bot = dockTop() - BD_EDGE;
-    const v = bd.y < top ? -(top - bd.y) : bd.y > bot ? bd.y - bot : 0;
-    if (!v) return;
-    // eased: a crawl at the edge of the zone, up to BD_MAXV px a frame deep in it
-    const d = Math.min(1, Math.abs(v) / BD_EDGE);
-    window.scrollBy(0, Math.sign(v) * Math.max(1, Math.round(BD_MAXV * d * d)));
-    bdPlace();
-    bd.raf = requestAnimationFrame(bdScroll);
-  };
-  function bdStart() {
-    bd.on = true;
-    dragEnd(false);
-    const rc = bd.el.getBoundingClientRect();
-    bd.dy = bd.sy - rc.top;
-    bd.ghost = bd.el.cloneNode(true);
-    bd.ghost.classList.add('bghost');
-    bd.ghost.removeAttribute('data-r');
-    Object.assign(bd.ghost.style, { left: `${rc.left}px`, width: `${rc.width}px` });
-    bd.mark = document.createElement('div');
-    bd.mark.className = 'bdrop';
-    document.body.append(bd.ghost, bd.mark);
-    bd.el.classList.add('bdragged');
-    document.body.classList.add('bar-dragging');
-    buzz(10);
-  }
-  const onBarDragMove = (e) => {
-    if (!bd.row) return;
-    bd.y = e.clientY;
-    if (!bd.on) {
-      if (Math.abs(bd.y - bd.sy) < BD_MOVE) return;
-      if (bd.touch && performance.now() - bd.t0 < BD_HOLD) return; // touch: it lifts once the hold is up
-      bdStart();
-    }
-    e.preventDefault();
-    if (!bd.frame) bd.frame = requestAnimationFrame(bdPlace);
-    if (!bd.raf) bd.raf = requestAnimationFrame(bdScroll);
-  };
-  const onBarDragUp = (e) => {
-    if (!bd.row) return;
-    const { row, on } = bd;
-    bd.row = null;
-    clearTimeout(bd.hold);
-    if (bd.el) bd.el.classList.remove('bhold');
-    if (!on) return;
-    bd.on = false;
-    cancelAnimationFrame(bd.frame); cancelAnimationFrame(bd.raf);
-    bd.frame = bd.raf = 0;
-    if (e.type === 'pointerup') { bd.y = e.clientY; bd.on = true; bdPlace(); bd.on = false; }
-    bd.ghost.remove(); bd.mark.remove();
-    bd.el.classList.remove('bdragged');
-    document.body.classList.remove('bar-dragging');
-    drag.suppress = true;
-    setTimeout(() => { drag.suppress = false; }, 300);
-    if (e.type !== 'pointerup' || !bd.slot || bd.slot.ref === row) return;
-    const at = bdIndex();
-    if (at === rows.indexOf(row)) return;
-    const was = secName(rows.indexOf(row));
-    const next = rows.filter((x) => x !== row);
-    next.splice(at, 0, row);
-    if (!applyOrder(next, row)) return;
-    sound('slot');
-    const now = secName(rows.indexOf(row));
-    toast(now !== was && now ? `Bar moved into ${now}` : 'Bar moved', { label: 'Undo', fn: undo });
-  };
-  /** The section a row is in (its label's text), or ''. */
-  const secName = (r) => { for (let x = r; x >= 0; x--) if (rows[x].type === 'label') return rows[x].text; return ''; };
-  document.addEventListener('pointermove', onBarDragMove, { passive: false });
-  document.addEventListener('pointerup', onBarDragUp);
-  document.addEventListener('pointercancel', onBarDragUp);
-  const onBarKey = (e) => { if (e.key === 'Escape' && bd.on) onBarDragUp({ type: 'pointercancel' }); };
-  document.addEventListener('keydown', onBarKey);
 
   // ----- swipe a bar: left to delete, right to duplicate (Undo in the message) -----
   const sw = { el: null, x0: 0, y0: 0, dx: 0, on: false, dead: false, armed: false };
@@ -1442,8 +1443,10 @@ function Editor(id) {
     if (bankMemo.key !== key) bankMemo = { key, set: new Set(S.bars.map((b) => b.text.trim().toLowerCase())) };
     return bankMemo.set.has(text.trim().toLowerCase());
   }
-  VA['bar-bank'] = (el) => {
-    const r = rowOf(el), row = rows[r], text = barView(row.cells).text;
+  VA['bar-bank'] = (el) => bankSheet(rowOf(el));
+  /** A bar's bank button (or Alt+B): fill an empty bar from the bank, or keep a written one there. */
+  function bankSheet(r) {
+    const row = rows[r], text = barView(row.cells).text;
     if (!text) {
       if (S.bars.length) fillMenu(r);
       else toast('Your bar bank is empty — tap this on a written bar to keep it there');
@@ -1451,7 +1454,7 @@ function Editor(id) {
     }
     const kept = inBank(text);
     sheet({
-      title: `Bar ${el.dataset.n} · bar bank`,
+      title: `Bar ${lastPaint.n.get(row) || ord(r) + 1} · bar bank`,
       items: [
         { label: 'Move to bar bank', icon: 'bank', hint: 'Out of this song, kept for later', onClick: () => moveToBank(r) },
         ...(kept ? [] : [{ label: 'Copy to bar bank', icon: 'copy', hint: 'Kept there, and stays in this song too', onClick: () => copyToBank(r) }]),
@@ -1459,10 +1462,13 @@ function Editor(id) {
         { label: 'Open the bar bank', icon: 'search', hint: plural(S.bars.length, 'bar'), onClick: () => go('#/b') },
       ],
     });
-  };
+  }
   /** A copy of the bar into the bank; the song keeps it. */
   async function copyToBank(r) {
-    const b = await bankAdd(rows[r].cells, f);
+    const row = rows[r], tw = bankTwin(barView(row.cells).text);
+    if (tw && (await twinAsk(barView(row.cells).text, tw)) !== 'both') return;
+    if (ed.gone) return;
+    const b = await bankAdd(row.cells, f);
     if (ed.gone) return;
     paintAll();
     sound('save');
@@ -1472,346 +1478,28 @@ function Editor(id) {
 
   /** A bar out of the song and into the bar bank (an only bar is emptied instead). Undo puts it back. */
   async function moveToBank(r) {
-    const row = rows[r];
+    const row = rows[r], text = barView(row.cells).text, tw = bankTwin(text);
+    const how = tw ? await twinAsk(text, tw, { skip: 'Just take it out of the song', skipHint: 'The one in the bank stays as it is' }) : 'both';
+    if (!how || ed.gone || (r = rows.indexOf(row)) < 0) return;
+    if (how === 'skip') {
+      takeOut(r, row);
+      commit();
+      sound('remove');
+      toast('Taken out of the song — it’s in the bank already', { label: 'Undo', fn: undo });
+      return;
+    }
     const b = await bankAdd(row.cells, f);
     if (ed.gone) return;
-    if (rows.filter((x) => x.type === 'bar').length <= 1) row.cells = newBarRow().cells;
-    else { rows.splice(r, 1); if (cur && cur.r === r) cur = null; else if (cur && cur.r > r) cur.r--; if (nowLine > r) nowLine--; }
+    takeOut(r, row);
     commit();
     sound('remove');
     toast('Moved to the bar bank', { label: 'Undo', fn: () => { undo(); bankRemove(b.id); } });
   }
-  // ----- rearrange: bars up and down (across sections too), sections with all their bars -----
-  /**
-   * The song as sections: [{ label: row | null, bars: [[bar, ...blank rows under it]] }]. The first
-   * is the bars above any label. Blank rows at a section's end aren't kept: unitRows puts one back
-   * before each label.
-   */
-  function sectionUnits(list = rows) {
-    const out = [{ label: null, bars: [] }];
-    list.forEach((x) => {
-      if (x.type === 'label') out.push({ label: x, bars: [] });
-      else if (x.type === 'bar') out[out.length - 1].bars.push([x]);
-      else { const s = out[out.length - 1]; if (s.bars.length) s.bars[s.bars.length - 1].push(x); }
-    });
-    out.forEach((s) => { const g = s.bars[s.bars.length - 1]; if (g) g.splice(1); });
-    return out;
+  /** A bar out of the song (an only bar is emptied instead). */
+  function takeOut(r, row) {
+    if (rows.filter((x) => x.type === 'bar').length <= 1) row.cells = newBarRow().cells;
+    else { rows.splice(r, 1); if (cur && cur.r === r) cur = null; else if (cur && cur.r > r) cur.r--; if (nowLine > r) nowLine--; }
   }
-  function unitRows(units) {
-    const out = [];
-    units.forEach((s) => {
-      if (s.label) { if (out.length) out.push({ type: 'blank' }); out.push(s.label); }
-      s.bars.forEach((g) => out.push(...g));
-    });
-    return out;
-  }
-  /** In units: bar bi of section si one place up (d -1) or down — past its neighbour, or over a section's edge. Its new [si, bi], or null at either end. */
-  function stepBar(units, si, bi, d) {
-    const s = units[si], g = s.bars[bi];
-    let ti = si, tj = bi + d;
-    if (tj < 0 || tj >= s.bars.length) {
-      ti = si + d;
-      if (ti < 0 || ti >= units.length || (ti === 0 && !units[0].bars.length)) return null;
-      tj = d < 0 ? units[ti].bars.length : 0;
-    }
-    s.bars.splice(bi, 1);
-    units[ti].bars.splice(tj, 0, g);
-    return [ti, tj];
-  }
-  /** A whole section one place up or down (the bars above the first label stay first). Its new index, or null. */
-  function stepSec(units, si, d) {
-    const ti = si + d;
-    if (si < 1 || ti < 1 || ti >= units.length) return null;
-    units.splice(ti, 0, ...units.splice(si, 1));
-    return ti;
-  }
-  /**
-   * The sheet in a new order (the same row objects); false if nothing moved. moved: the bar that
-   * moved, so a linked section it went into is the one the others copy (not the one it left).
-   */
-  function applyOrder(next, moved) {
-    const key = (l) => l.filter((x) => x.type !== 'blank');
-    const a = key(rows), b = key(next);
-    if (a.length === b.length && a.every((x, i) => x === b[i])) return false;
-    const at = cur ? rows[cur.r] : null, k = cur ? cur.k : 0;
-    rows.splice(0, rows.length, ...next);
-    const m = moved && moved.type === 'bar' ? rows.indexOf(moved) : -1;
-    cur = m >= 0 ? { r: m, k: 0 } : null;
-    nowLine = -1;
-    commit();
-    cur = null;
-    const r = at ? rows.indexOf(at) : -1;
-    if (r >= 0 && isBarRow(r)) activate(r, Math.min(k, lastStep(r)));
-    return true;
-  }
-  /** Where a bar row sits in the units: [si, bi]. */
-  const unitOf = (units, row) => { for (let i = 0; i < units.length; i++) { const j = units[i].bars.findIndex((g) => g[0] === row); if (j >= 0) return [i, j]; } return null; };
-  /** Alt+↑ / Alt+↓ on the bar you're in. */
-  function nudgeBar(r, d) {
-    const units = sectionUnits(), p = unitOf(units, rows[r]);
-    const to = p && stepBar(units, p[0], p[1], d);
-    if (!to) return toast(d < 0 ? 'Already the first bar' : 'Already the last bar');
-    const row = rows[r], k = cur ? cur.k : 0;
-    applyOrder(unitRows(units), row);
-    const nr = rows.indexOf(row);
-    activate(nr, Math.min(k, lastStep(nr)));
-    if (to[0] !== p[0]) toast(units[to[0]].label ? `Into ${units[to[0]].label.text}` : 'Above the first section', { label: 'Undo', fn: undo });
-  }
-
-  /**
-   * Every bar and section in a list: drag one by its handle (a section takes its bars along), or
-   * tap one and move it with ↑ ↓. The new order goes in when the sheet closes, in one Undo.
-   * focus: the row to start on (a bar or a label).
-   */
-  function rearrange(focus) {
-    let units = sectionUnits();
-    let sel = null; // { s, b } — b -1 for a whole section
-    if (focus) {
-      if (focus.type === 'label') sel = { s: units.findIndex((u) => u.label === focus), b: -1 };
-      else { const p = unitOf(units, focus); if (p) sel = { s: p[0], b: p[1] }; }
-    }
-    const line = (bar) => { const t = barView(bar.cells).text.trim(); return t ? esc(t) : '<i>empty bar</i>'; };
-    const paint = () => {
-      let n = 0;
-      list.innerHTML = units.map((u, si) => {
-        if (!u.label && !u.bars.length) return '';
-        const head = u.label
-          ? `<div class="rg-r rg-l${sel && sel.s === si && sel.b < 0 ? ' sel' : ''}" data-a="rgsel" data-s="${si}" data-b="-1"><button class="rg-h" aria-label="Move ${esc(u.label.text)}">${icon('grip')}</button><b>${esc(u.label.text)}</b>${u.label.link ? `<span class="lnk">${icon('loop', 'sm')}linked</span>` : ''}<small>${plural(u.bars.length, 'bar')}</small></div>`
-          : '';
-        const bars = u.bars.map((g, bi) => `<div class="rg-r rg-bar${sel && sel.s === si && sel.b === bi ? ' sel' : ''}" data-a="rgsel" data-s="${si}" data-b="${bi}"><button class="rg-h" aria-label="Move bar ${n + 1}">${icon('grip')}</button><span class="rg-n">${++n}</span><span class="rg-t">${line(g[0])}</span></div>`).join('');
-        return `<div class="rg-s${u.label ? '' : ' top'}" data-s="${si}">${head}<div class="rg-bars">${bars}</div></div>`;
-      }).join('');
-      const q = sel && list.querySelector(`.rg-r[data-s="${sel.s}"][data-b="${sel.b}"]`);
-      upB.disabled = dnB.disabled = !q;
-      what.textContent = !sel ? 'Tap a bar or a section, then move it — or drag it by ≡' : sel.b < 0 ? `${units[sel.s].label.text}, with its ${plural(units[sel.s].bars.length, 'bar')}` : `Bar ${[...list.querySelectorAll('.rg-bar')].indexOf(q) + 1}`;
-      return q;
-    };
-    const sh = sheet({
-      title: 'Rearrange',
-      cls: 'rg-sheet',
-      html: `<div class="rg"></div><div class="rg-foot"><span class="rg-what"></span><button class="icon-btn" data-a="rgup" aria-label="Move up">${icon('up')}</button><button class="icon-btn" data-a="rgdn" aria-label="Move down">${icon('down')}</button><button class="btn primary" data-close>Done</button></div>`,
-      actions: {
-        rgsel: (el, e) => { if (e.target.closest('.rg-h')) return; sel = { s: +el.dataset.s, b: +el.dataset.b }; paint(); },
-        rgup: () => move(-1),
-        rgdn: () => move(1),
-      },
-    });
-    const list = $('.rg', sh.el), upB = $('[data-a="rgup"]', sh.el), dnB = $('[data-a="rgdn"]', sh.el), what = $('.rg-what', sh.el);
-    function move(d) {
-      if (!sel) return;
-      if (sel.b < 0) { const t = stepSec(units, sel.s, d); if (t == null) return buzz(8); sel.s = t; }
-      else { const t = stepBar(units, sel.s, sel.b, d); if (!t) return buzz(8); sel = { s: t[0], b: t[1] }; }
-      const q = paint();
-      if (q) q.scrollIntoView({ block: 'nearest' });
-    }
-    // keys on a handle: ↑ ↓ move it
-    list.addEventListener('keydown', (e) => {
-      const h = e.target.closest('.rg-h');
-      if (!h || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
-      e.preventDefault();
-      const r = h.closest('.rg-r');
-      sel = { s: +r.dataset.s, b: +r.dataset.b };
-      move(e.key === 'ArrowUp' ? -1 : 1);
-      const q = list.querySelector('.rg-r.sel .rg-h');
-      if (q) q.focus();
-    });
-
-    // drag by the handle: the row (or the whole section) follows the pointer through the list
-    const dg = { el: null, sec: false, y: 0, raf: 0 };
-    const place = () => {
-      const y = dg.y;
-      if (dg.sec) {
-        const secs = [...list.querySelectorAll('.rg-s:not(.top)')].filter((x) => x !== dg.el);
-        const before = secs.find((x) => { const r = x.getBoundingClientRect(); return r.top + r.height / 2 > y; });
-        if (before ? dg.el.nextElementSibling !== before : list.lastElementChild !== dg.el) list.insertBefore(dg.el, before || null);
-        return;
-      }
-      const secs = [...list.querySelectorAll('.rg-s')];
-      const s = secs.filter((x) => x.getBoundingClientRect().top <= y).pop() || secs[0];
-      const box = s.querySelector('.rg-bars');
-      const before = [...box.children].filter((x) => x !== dg.el).find((x) => { const r = x.getBoundingClientRect(); return r.top + r.height / 2 > y; });
-      if (dg.el.parentNode !== box || (before ? dg.el.nextElementSibling !== before : box.lastElementChild !== dg.el)) box.insertBefore(dg.el, before || null);
-    };
-    const scroll = () => {
-      dg.raf = 0;
-      if (!dg.el) return;
-      const r = sh.el.getBoundingClientRect(), zone = 56;
-      const v = dg.y < r.top + zone ? -(r.top + zone - dg.y) : dg.y > r.bottom - zone ? dg.y - (r.bottom - zone) : 0;
-      if (!v) return;
-      sh.el.scrollTop += Math.max(-18, Math.min(18, v / 3));
-      place();
-      dg.raf = requestAnimationFrame(scroll);
-    };
-    list.addEventListener('pointerdown', (e) => {
-      const h = e.target.closest('.rg-h');
-      if (!h || e.button > 0) return;
-      e.preventDefault();
-      const r = h.closest('.rg-r');
-      dg.sec = r.classList.contains('rg-l');
-      dg.el = dg.sec ? r.closest('.rg-s') : r;
-      dg.y = e.clientY;
-      sel = { s: +r.dataset.s, b: +r.dataset.b };
-      list.querySelectorAll('.sel').forEach((x) => x.classList.remove('sel'));
-      r.classList.add('sel');
-      dg.el.classList.add('lift');
-      list.classList.add('dragging');
-      buzz(8);
-    });
-    const onMove = (e) => {
-      if (!dg.el) return;
-      e.preventDefault();
-      dg.y = e.clientY;
-      place();
-      if (!dg.raf) dg.raf = requestAnimationFrame(scroll);
-    };
-    const onUp = () => {
-      if (!dg.el) return;
-      const el = dg.el;
-      dg.el = null;
-      el.classList.remove('lift');
-      list.classList.remove('dragging');
-      // read the new order off the list
-      const was = units;
-      const dragged = sel;
-      units = [...list.querySelectorAll('.rg-s')].map((x) => ({ label: was[+x.dataset.s].label, bars: [...x.querySelectorAll('.rg-bar')].map((b) => was[+b.dataset.s].bars[+b.dataset.b]) }));
-      if (!units.length || units[0].label) units.unshift({ label: null, bars: [] });
-      if (dragged.b < 0) sel = { s: units.findIndex((u) => u.label === was[dragged.s].label), b: -1 };
-      else { const p = unitOf(units, was[dragged.s].bars[dragged.b][0]); sel = p ? { s: p[0], b: p[1] } : null; }
-      paint();
-    };
-    document.addEventListener('pointermove', onMove, { passive: false });
-    document.addEventListener('pointerup', onUp);
-    document.addEventListener('pointercancel', onUp);
-    list.addEventListener('touchmove', (e) => { if (dg.el) e.preventDefault(); }, { passive: false });
-
-    const q = paint();
-    if (q) setTimeout(() => q.scrollIntoView({ block: 'center' }), 30);
-    sh.onclose = () => {
-      document.removeEventListener('pointermove', onMove);
-      document.removeEventListener('pointerup', onUp);
-      document.removeEventListener('pointercancel', onUp);
-      if (ed.gone) return;
-      const s = sel && (sel.b < 0 ? units[sel.s].label : units[sel.s] && units[sel.s].bars[sel.b] && units[sel.s].bars[sel.b][0]);
-      if (applyOrder(unitRows(units), s)) {
-        sound('slot');
-        toast('New order', { label: 'Undo', fn: undo });
-        const b = s && blkEl(rows.indexOf(s));
-        if (b) b.scrollIntoView({ block: 'center', behavior: calm() ? 'auto' : 'smooth' });
-      }
-    };
-  }
-  VA.rearrange = () => rearrange(cur ? rows[cur.r] : null);
-  /** The words of the last written bar above row i (what a bar put at i would follow). */
-  function lineBefore(i) {
-    for (let x = i - 1; x >= 0; x--) {
-      if (rows[x].type === 'label') return '';
-      if (rows[x].type === 'bar' && rows[x].cells.some((c) => c.trim())) return barView(rows[x].cells).text;
-    }
-    return '';
-  }
-  /**
-   * A banked bar into the song: into bar r if it's empty, otherwise just below it. It stays in the
-   * bank, marked as in this song. fit: its words put onto this bar's drums.
-   */
-  function insertFromBank(r, b, { fit = false } = {}) {
-    if (!b || ed.gone) return;
-    let i = r;
-    if (!rows[r].cells.some((c) => c.trim())) rows[r] = bankRow(b);
-    else { i = r + 1; rows.splice(i, 0, bankRow(b)); if (cur && cur.r > r) cur.r++; if (nowLine > r) nowLine++; }
-    if (fit) rows[i].cells = fitCells(b.text, i);
-    commit();
-    bankUse(b, f);
-    toast(`Bar added from the bank${fit ? ', fitted to the beat' : ''}`, { label: 'Undo', fn: undo });
-  }
-  /**
-   * Banked bars into the section that starts after label row `at`: into its empty bars first, then
-   * as new bars at its end — fitted to the beat if asked. Returns how many went in.
-   */
-  function placeBank(at, list, fit) {
-    let z = at;
-    while (z + 1 < rows.length && rows[z + 1].type !== 'label') z++;
-    let n = 0;
-    for (const b of list) {
-      let i = -1;
-      for (let x = at + 1; x <= z; x++) if (rows[x].type === 'bar' && !rows[x].cells.some((c) => c.trim())) { i = x; break; }
-      if (i < 0) {
-        // after the section's last bar (a blank line at its end stays at the end)
-        i = z + 1;
-        while (i - 1 > at && rows[i - 1].type === 'blank') i--;
-        rows.splice(i, 0, newBarRow());
-        if (cur && cur.r >= i) cur.r++;
-        if (nowLine >= i) nowLine++;
-        z++;
-      }
-      rows[i] = bankRow(b);
-      if (fit) rows[i].cells = fitCells(b.text, i);
-      n++;
-    }
-    return n;
-  }
-  /** The bars of row r's section: [first row, last row]. */
-  const secOf = (r) => { let a = r; while (a > 0 && rows[a - 1].type !== 'label') a--; let z = r; while (z + 1 < rows.length && rows[z + 1].type !== 'label') z++; return [a, z]; };
-  /**
-   * Banked bars for empty bar r, best first (FP.kit.scoreBars): a rhyme for the bar before it in its
-   * section, the length (its guide's slots, the song's target, or its section's usual), its stresses
-   * on this bar's drums once fitted, the song brief. Bars already in the song are left out.
-   */
-  function fillPicks(r) {
-    if (!S.bars.length || !isBarRow(r)) return [];
-    const prevText = lineBefore(r), prev = prevText ? lastWordOf(prevText) : '';
-    const [a, z] = secOf(r);
-    const lens = rows.slice(a, z + 1).filter((x) => x.type === 'bar' && x.cells.some((c) => c.trim())).map((x) => syl.count(barView(x.cells).text)).sort((p, q) => p - q);
-    const want = rows[r].guide ? rows[r].guide.length : f.target || (lens.length >= 2 ? lens[lens.length >> 1] : null);
-    const inSong = new Set(f.text.split('\n').map((l) => l.trim().toLowerCase()));
-    const ctx = {
-      prev, want, rhyme: rhymeMatch, lastWord: lastWordOf, count: (t) => syl.count(t), brief: briefSet(f),
-      skip: (b) => inSong.has(b.text.trim().toLowerCase()),
-    };
-    const list = S.bars.map((b) => ({ id: b.id, text: b.text, unused: bankUnused(b) }));
-    // the stresses on the beat (fitting each bar is the costly part): only for the leading ones
-    const st = barSteps(f, r), d = f.track && !f.track.drums ? hitsFor(ord(r)) : st;
-    const drums = d && new Set(range(16).filter((x) => ['kick', 'snare', 'clap'].some((t) => d[t] && d[t][x])));
-    const pocket = (text) => { const p = FP.cadence.pocket(barView(fitCells(text, r)).cls, drums); return p.stressed ? p.inPocket / p.stressed : null; };
-    const first = FP.kit.scoreBars(list, ctx).slice(0, 24).map((x) => x.b);
-    return FP.kit.scoreBars(first, { ...ctx, pocket }).map((x) => ({ ...x, b: bankBar(x.b.id) })).filter((x) => x.b);
-  }
-  /**
-   * Fill…: every way in from the bar bank, in one place. r: a bar, or a section's label (its first
-   * empty bar, then). The section's empty bars in one go (unused bars in rhyming pairs), the best
-   * fits for this bar (the rhyme, the length, the beat, the brief — with why), or the whole bank.
-   */
-  function fillMenu(r) {
-    if (!S.bars.length) { toast('Your bar bank is empty — bank a few bars first'); return; }
-    if (rows[r].type === 'label') {
-      let first = -1, last = -1;
-      for (let x = r + 1; x < rows.length && rows[x].type !== 'label'; x++) if (rows[x].type === 'bar') { last = x; if (first < 0 && !rows[x].cells.some((c) => c.trim())) first = x; }
-      if (first < 0 && last < 0) { fillFromBank(r); return; }
-      r = first >= 0 ? first : last;
-    }
-    const at = labelAbove(r), empty = !rows[r].cells.some((c) => c.trim());
-    let empties = 0;
-    for (let x = at + 1; at >= 0 && x < rows.length && rows[x].type !== 'label'; x++) if (rows[x].type === 'bar' && !rows[x].cells.some((c) => c.trim())) empties++;
-    const picks = empty ? fillPicks(r).slice(0, 6) : [];
-    const fit = S.settings.bankFit !== false;
-    const sh = sheet({
-      title: 'Fill',
-      html: `${at >= 0 && empties >= 2 ? `<button class="menu-i" data-a="fsec">${icon('bank')}<span>Fill ${esc(rows[at].text)}’s ${empties} empty bars</span><small>Unused bars in rhyming pairs${/hook|chorus/i.test(rows[at].text) ? ', Hook bars first' : ''}${f.target ? `, near ${f.target} syllables` : ''}</small></button>` : ''}
-        ${picks.length ? `<div class="sec-h">Best fit for bar ${ord(r) + 1}</div><ul class="list">${picks.map((x, i) => `<li class="row" data-fill="${i}"><span class="row-ic">${icon(i === 0 ? 'sparkle' : 'bank')}</span><div class="row-main"><div class="row-t wrap">${esc(x.b.text)}</div><div class="row-s">${x.why.map((t) => `<span class="tag fit">${esc(t)}</span>`).join('')}${esc(usedNote(x.b) || plural(syl.count(x.b.text), 'syllable'))}</div></div></li>`).join('')}</ul>` : ''}
-        <button class="menu-i" data-a="fall">${icon('search')}<span>Pick from the whole bank…</span><small>${empty ? 'Into this bar' : 'Below this bar'} · search, unused only</small></button>
-        <p class="src">${fit ? 'Fitted to the beat as it goes in' : 'Goes in as it was written'} · change it in the bank’s “Fit to the beat”</p>`,
-      actions: {
-        fsec: () => { sh.close(); fillFromBank(at); },
-        fall: () => { sh.close(); bankPick((b, o) => insertFromBank(r, b, o), { prev: lineBefore(r + (empty ? 0 : 1)), target: f.target }); },
-      },
-    });
-    sh.el.addEventListener('click', (e) => {
-      const li = e.target.closest('[data-fill]');
-      if (!li) return;
-      sh.close();
-      insertFromBank(r, picks[+li.dataset.fill].b, { fit });
-    });
-  }
-
   // ----- linked sections: copies of one section (hooks) that stay the same as you change any of them -----
   /** Rows (after its label) of the section labelled at row `at`. */
   const secRows = (at) => { const [, z] = linkBlock(at); return rows.slice(at + 1, z + 1); };
@@ -1925,7 +1613,6 @@ function Editor(id) {
     if (R.shape) {
       const tc = FP.tpl.check(R.shape, R.cells, v.cls), blk = blockNow.get(r) || 1, er = endNow.get(r);
       items.push(['tp', tc && tc.miss.length ? `${plural(tc.miss.length, 'step')} off the template` : 'Template', tc && tc.miss.length ? `${tc.miss.slice(0, 3).map((m) => missText(m)).join('; ')}. Stresses and the rhyme land on their steps; weak syllables can flex.` : `${FP.tpl.pretty(R.shape)}. ${tc ? 'Every stress and the rhyme on their steps.' : 'Rhyme first, then fill it a beat at a time.'}`, 'Build this bar', 'build']);
-      if (blk > 4) items.push(['tp', `Same template ×${blk}`, 'Hold a cadence for a 4-bar block, then vary it — the rhyme stays on the same step.', 'Vary it', 'tpl']);
       if (er && er.miss) items.push(['er', 'No end rhyme', 'Its last word rhymes with neither bar beside it. End rhymes are required; internal ones are a bonus.', 'Pick the rhyme', 'rhyme']);
       else if (er && er.run >= 4) items.push(['er', `${er.run} bars on this sound`, 'The rhyme sound can change every 2–4 bars — the next bar can switch. Same step, new sound.', 'Hear vs template', 'vs']);
     }
@@ -1978,443 +1665,19 @@ function Editor(id) {
     return steps ? SH.applyFlow(text, steps, 16) : packed;
   }
   const fitCells = (text, i) => fitText(text, ord(i), barSteps(f, i));
-  // ---------------- templates: a bar's stress shape — template, rhyme first, fill by shape ----------------
-  const TPL = FP.tpl;
-  const keepTemplates = () => db.put('kv', { id: 'templates', list: S.templates });
-  const keepPhrases = () => db.put('kv', { id: 'phrases', list: S.phrases });
-  /** A shape as a strip of letters, a beat apart; with a bar's syllables under it, and its misses marked. */
-  function tplStrip(shape, cells, miss) {
-    const bad = new Set((miss || []).map((m) => m.k));
-    return `<span class="tstrip${cells ? ' big' : ''}" style="--n:${shape.length}" aria-label="${esc(TPL.pretty(shape))}">${shape.split('').map((c, k) => `<i class="t${c === TPL.REST ? 'r' : c}${k % (shape.length / 4) === 0 ? ' b' : ''}${bad.has(k) ? ' x' : ''}"><b>${c === TPL.REST ? '' : c}</b>${cells ? `<span>${esc((cells[k] || '').trim().replace(/-$/, ''))}</span>` : ''}</i>`).join('')}</span>`;
-  }
-  /** The bar rows of row r's section, in order (blank lines skipped). */
-  const secBars = (r) => {
-    let a = r, z = r;
-    while (a - 1 >= 0 && rows[a - 1].type !== 'label') a--;
-    while (z + 1 < rows.length && rows[z + 1].type !== 'label') z++;
-    const out = [];
-    for (let i = a; i <= z; i++) if (rows[i].type === 'bar') out.push(i);
-    return out;
-  };
-  /** Row r and the next n-1 bars of its section — new bars added at its end when it runs out. */
-  function barsFrom(r, n) {
-    const out = secBars(r).filter((i) => i >= r).slice(0, n);
-    while (out.length < n) {
-      let at = out[out.length - 1] + 1;
-      rows.splice(at, 0, newBarRow());
-      if (cur && cur.r >= at) cur.r++;
-      if (nowLine >= at) nowLine++;
-      out.push(at);
-    }
-    return out;
-  }
-  /** Put a shape on bars (their grid follows the shape: 16 steps, or 12 / 24 for triplets). */
-  function setShape(list, shape) {
-    list.forEach((i) => {
-      const R = rows[i];
-      if (R.cells.length !== shape.length) R.cells = SH.regrid(R.cells, shape.length);
-      R.shape = shape;
-      delete R.guide;
-    });
-  }
-  /** The bar's rhyme slot first: where the cursor goes in an empty templated bar. */
-  const rhymeFirst = (r) => { const w = rows[r].shape && TPL.rhymeWants(rows[r].shape); return w && !rows[r].cells[w.k].trim() ? w.k : -1; };
-
-  /** A template's bars: one shape, or 2–4 of them in a row. */
-  const shapesOf = (t) => t.shapes || [t.shape];
-  /** Row i's shape: what's written on it, else the template it has. */
-  const shapeAt = (i) => { const R = rows[i], v = barView(R.cells); return v.text ? TPL.fromBar(R.cells, v.cls) : R.shape || null; };
-  /**
-   * A bar's template (its button in the header), in two halves:
-   * Use — a template on this bar, or held over 2–4 bars (a 2–4-bar template lays its bars in order,
-   *   round again if there are more bars); a variation starts the next block. Then Build this bar.
-   * Save — this bar's shape, or it and the next 1–3 bars' as one template of yours.
-   * section: Write by template — every bar of the section in blocks, every other block varied.
-   */
-  function templateSheet(r, { section = false } = {}) {
-    const R = rows[r], written = !!barView(R.cells).text;
-    let tab = !section && written && !R.shape ? 'save' : 'use';
-    let span = S.settings.tplSpan || 4, keep = 1;
-    const vars = R.shape ? TPL.variations(R.shape) : [];
-    const groups = [['Yours', S.templates], ['Starters', TPL.STARTERS]].filter(([, l]) => l.length);
-    const all = groups.flatMap(([, l]) => l);
-    const n0 = () => lastPaint.n.get(rows[r]) || ord(r) + 1;
-    const barsLbl = (a, n) => (n > 1 ? `bars ${a}–${a + n - 1}` : `bar ${a}`);
-    const stack = (shapes, cells) => `<span class="tstack">${shapes.map((x, j) => tplStrip(x, cells && cells[j])).join('')}</span>`;
-    const item = (t, i, kind) => {
-      const k = shapesOf(t).length;
-      return `<div class="tpl-i"><button class="menu-i" data-${kind}="${i}">${stack(shapesOf(t))}<span class="tpl-nm">${esc(t.name)}${k > 1 ? ` <i class="tn">${k} bars</i>` : ''}</span>${t.note ? `<small>${esc(t.note)}</small>` : ''}</button><button class="icon-btn muted" data-tplay="${kind}:${i}" aria-label="Hear ${esc(t.name)}">${icon('play', 'sm')}</button>${t.user ? `<button class="icon-btn muted" data-tdel="${i}" aria-label="Delete ${esc(t.name)}">${icon('x')}</button>` : ''}</div>`;
-    };
-    const seg = (id, v) => `<div class="seg tspan" id="${id}">${[1, 2, 3, 4].map((x) => `<button data-n="${x}" class="${x === v ? 'on' : ''}" aria-pressed="${x === v}">${x}</button>`).join('')}</div>`;
-    // the bars Save keeps: this one and the next ones of its section that have a shape
-    const saveRows = () => { const out = []; for (const i of secBars(r).filter((x) => x >= r)) { if (out.length >= keep || !shapeAt(i)) break; out.push(i); } return out; };
-    const sh = sheet({ title: section ? 'Write by template' : `Template · bar ${n0()}`, cls: 'tpl-sheet', html: '<div class="tpl-b"></div>' });
-    const body = $('.tpl-b', sh.el);
-    function draw() {
-      const tabs = section ? '' : `<div class="seg tpl-tabs" role="tablist"><button data-tab="use" class="${tab === 'use' ? 'on' : ''}" aria-selected="${tab === 'use'}">Use</button><button data-tab="save" class="${tab === 'save' ? 'on' : ''}" aria-selected="${tab === 'save'}">Save</button></div>`;
-      if (tab === 'save') {
-        const list = saveRows();
-        body.innerHTML = `${tabs}
-          <div class="set-row"><div><div class="lbl">Bars to keep</div><div class="sub">${list.length ? `${barsLbl(n0(), list.length)} · each bar’s stresses, rests and rhyme` : 'Write this bar first — its shape is what’s kept'}</div></div>${seg('tkeep', keep)}</div>
-          ${list.length ? `<div class="tpl-own">${stack(list.map(shapeAt), list.map((i) => rows[i].cells))}${list.length < keep ? `<p class="sub">Only ${plural(list.length, 'bar')} here ${list.length === 1 ? 'has' : 'have'} words or a template.</p>` : ''}<div class="tpl-acts"><button class="btn sm primary" data-a="tsave">${icon('bank', 'sm')}Save as a template</button><button class="btn sm" data-a="tplayown">${icon('play', 'sm')}Hear it</button></div></div>` : ''}
-          ${S.templates.length ? `<div class="sec-h">Yours</div>${S.templates.map((t, i) => item(t, all.indexOf(t), 'ti')).join('')}` : '<p class="msg">Saved templates show up under Use, on any bar.</p>'}`;
-        return;
-      }
-      body.innerHTML = `${tabs}
-        <p class="msg">Stresses (S) and the rhyme (R) land on their steps; weak syllables (w) can flex; rests (·) stay rests.</p>
-        ${section ? '' : `<div class="set-row"><div><div class="lbl">Over</div><div class="sub">${span > 1 ? `${barsLbl(n0(), span)} — hold a cadence for a block, then vary it` : 'Just this bar'}</div></div>${seg('tspan', span)}</div>`}
-        ${R.shape ? `<div class="tpl-acts tpl-top"><button class="btn sm primary" data-a="tbuild">${icon('pen', 'sm')}Build this bar</button><button class="btn sm" data-a="tclear">${icon('x', 'sm')}Clear template</button></div>` : ''}
-        ${vars.length && !section ? `<div class="sec-h">Vary it for the next block</div>${vars.map((x, i) => item(x, i, 'tv')).join('')}` : ''}
-        ${groups.map(([h, l]) => `<div class="sec-h">${h}</div>${l.map((t) => item(t, all.indexOf(t), 'ti')).join('')}`).join('')}`;
-    }
-    sh.el.addEventListener('click', async (e) => {
-      const tb = e.target.closest('[data-tab]');
-      if (tb) { tab = tb.dataset.tab; buzz(6); draw(); return; }
-      const sp = e.target.closest('.tspan [data-n]');
-      if (sp) {
-        if (sp.parentElement.id === 'tkeep') keep = +sp.dataset.n;
-        else { span = +sp.dataset.n; S.settings.tplSpan = span; saveSettings(); }
-        buzz(6); draw(); return;
-      }
-      const pl = e.target.closest('[data-tplay]');
-      if (pl) { const [kind, i] = pl.dataset.tplay.split(':'); hearShape(kind === 'tv' ? vars[+i].shape : shapesOf(all[+i])); return; }
-      const del = e.target.closest('[data-tdel]');
-      if (del) { const t = all[+del.dataset.tdel]; S.templates = S.templates.filter((x) => x !== t); keepTemplates(); sh.close(); toast(`Deleted “${t.name}”`); return; }
-      const act = e.target.closest('[data-a]');
-      if (act && act.dataset.a === 'tsave') {
-        const list = saveRows();
-        if (!list.length) return;
-        const name = await ask({ title: 'Name this template', value: `Template ${S.templates.length + 1}${list.length > 1 ? ` · ${list.length} bars` : ''}`, ok: 'Save' });
-        if (!name) return;
-        const shapes = list.map(shapeAt);
-        S.templates.unshift(shapes.length > 1 ? { id: FP.uid(), name, shapes, user: true } : { id: FP.uid(), name, shape: shapes[0], user: true });
-        keepTemplates();
-        sh.close();
-        sound('save');
-        toast('Saved — it’s first under Use, on any bar');
-        return;
-      }
-      if (act && act.dataset.a === 'tplayown') { hearShape(saveRows().map(shapeAt)); return; }
-      if (act && act.dataset.a === 'tbuild') { sh.close(); buildSheet(r); return; }
-      if (act && act.dataset.a === 'tclear') {
-        sh.close();
-        const s0 = R.shape;
-        for (const i of secBars(r).filter((x) => x >= r)) { if (rows[i].shape !== s0) break; delete rows[i].shape; }
-        commit();
-        toast('Template cleared', { label: 'Undo', fn: undo });
-        return;
-      }
-      if (tab !== 'use') return;
-      const b = e.target.closest('[data-ti], [data-tv]');
-      if (b) apply(b.dataset.ti != null ? shapesOf(all[+b.dataset.ti]) : [vars[+b.dataset.tv].shape], b.dataset.tv != null);
-    });
-    function apply(shapes, vary = false) {
-      sh.close();
-      const target = rows[r], k = shapes.length;
-      let list;
-      if (section) {
-        // the whole section: one bar's template in blocks of 4, every other one a variation; a
-        // 2–4-bar template in order, round again
-        snapshot(f, 'Before a template over a section');
-        const bars = secBars(r), alt = k === 1 ? TPL.variations(shapes[0])[0] : null, blk = k === 1 ? 4 : k;
-        if (bars.length % blk) bars.push(...barsFrom(bars[bars.length - 1], 1 + (blk - (bars.length % blk))).slice(1));
-        bars.forEach((i, j) => setShape([i], k > 1 ? shapes[j % k] : Math.floor(j / 4) % 2 && alt ? alt.shape : shapes[0]));
-        list = bars;
-      } else {
-        // a variation starts the next block: the bar after this block
-        let at = r;
-        if (vary) { const sb = secBars(r); let j = sb.indexOf(r); while (j + 1 < sb.length && rows[sb[j + 1]].shape === R.shape) j++; at = j + 1 < sb.length ? sb[j + 1] : barsFrom(sb[j], 2)[1]; }
-        list = barsFrom(at, Math.max(span, k));
-        list.forEach((i, j) => setShape([i], shapes[j % k]));
-      }
-      const objs = list.map((i) => rows[i]);
-      commit(); // (linked sections may move rows: go by the rows themselves from here)
-      const ns = objs.map((o) => lastPaint.n.get(o)).filter(Boolean);
-      toast(`Template on ${ns.length > 1 ? `bars ${ns[0]}–${ns[ns.length - 1]}` : `bar ${ns[0] || ''}`} · rhyme first`, { label: 'Undo', fn: undo });
-      let first = vary ? objs[0] : target;
-      if (section) first = objs.find((o) => !o.cells.some((c) => c.trim())) || target;
-      if (rows.indexOf(first) >= 0) buildSheet(rows.indexOf(first));
-    }
-    draw();
-  }
-
-  /**
-   * One bar, built by its template: the shape with the bar's syllables under it (misses marked),
-   * its rhyme slot first, then a slot a beat to fill by shape; hear it against the template; on to
-   * the next bar.
-   */
-  function buildSheet(r0) {
-    let row = rows[r0];
-    const sh = sheet({ title: 'Build the bar', cls: 'tpl-sheet build', html: '<div class="bld"></div>' });
-    const box2 = $('.bld', sh.el);
-    const at = () => rows.indexOf(row);
-    function render() {
-      const r = at();
-      if (r < 0 || !row.shape) { sh.close(); return; }
-      const v = barView(row.cells), chk = TPL.check(row.shape, row.cells, v.cls), want = TPL.rhymeWants(row.shape);
-      const end = want ? row.cells.slice(want.k, want.z + 1).join('').replace(/-/g, '').trim() : '';
-      const prev = prevEnd(r);
-      const n = lastPaint.n.get(row) || '';
-      sh.el.querySelector('.sheet-h h2').textContent = `Build bar ${n}`;
-      box2.innerHTML = `${tplStrip(row.shape, row.cells, chk && chk.miss)}
-        <p class="bld-st">${!chk ? 'Rhyme first, then fill a beat at a time.' : chk.fits ? '<b class="ok">✓ On the template</b>' : chk.miss.length ? `<b class="bad">${plural(chk.miss.length, 'step')} off</b> — ${esc(missText(chk.miss[0]))}` : `${plural(chk.todo.length, 'stress slot')} still to go${end ? '' : ', the rhyme first'}`}</p>
-        ${want ? `<button class="menu-i brh" data-a="brhyme">${icon('rhyme')}<span>${end ? `Rhyme: <b>${esc(end)}</b>` : 'Pick the rhyme'}</span><small>Step ${want.k + 1} · ${want.pattern === 'S' ? 'one stressed syllable' : `${want.pattern.length} syllables, stress on the first`}${prev ? ` · rhymes with “${esc(prev.word)}”` : ' · a new sound'}</small></button>` : ''}
-        ${TPL.beats(row.shape).map((b, i) => { const t = beatText(r, b); return `<button class="menu-i bb" data-a="bbeat" data-b="${i}"><span class="bb-n">Beat ${i + 1}</span><code>${esc(b.shape.split('').join(' '))}</code><span class="bb-t">${t ? esc(t) : '<i>empty</i>'}</span></button>`; }).join('')}
-        <div class="bld-acts">
-          <button class="btn sm" data-a="bhear">${icon('play', 'sm')}Template</button>
-          ${v.text ? `<button class="btn sm" data-a="bvs">${icon('play', 'sm')}Mine vs template</button><button class="btn sm" data-a="bsave">${icon('bank', 'sm')}Save phrases</button>` : ''}
-          <button class="btn sm" data-a="binner">${S.settings.inner ? 'Inner rhymes: on' : 'Inner rhymes'}</button>
-          <button class="btn sm" data-a="btpl">${icon('tpl', 'sm')}Template</button>
-        </div>
-        <button class="btn primary block" data-a="bnext">Next bar →</button>`;
-    }
-    const sub = (s) => { if (s) s.onclose = () => { if (!sh.closed) render(); }; };
-    sh.el.addEventListener('click', (e) => {
-      const a = e.target.closest('[data-a]');
-      if (!a) return;
-      const r = at();
-      if (r < 0) return;
-      const act = a.dataset.a;
-      if (act === 'brhyme') sub(rhymeSheet(r));
-      else if (act === 'bbeat') sub(beatSheet(r, +a.dataset.b));
-      else if (act === 'bhear') hearShape(row.shape);
-      else if (act === 'bvs') hearBar(r, 'vs');
-      else if (act === 'bsave') savePhrases(r);
-      else if (act === 'binner') { S.settings.inner = !S.settings.inner; saveSettings(); paintAll(); render(); }
-      else if (act === 'btpl') { sh.close(); templateSheet(r); }
-      else if (act === 'bnext') {
-        const sb = secBars(r), j = sb.indexOf(r);
-        let nx = j + 1 < sb.length ? sb[j + 1] : -1;
-        if (nx < 0) { nx = barsFrom(r, 2)[1]; commit(); }
-        if (!rows[nx].shape) { setShape([nx], row.shape); commit(); }
-        row = rows[nx];
-        const k = rhymeFirst(nx);
-        activate(nx, k >= 0 ? k : Math.min(lastStep(nx), lastFilled(nx) + 1));
-        render();
-      }
-    });
-    render();
-    const k = rhymeFirst(r0);
-    if (k >= 0) activate(r0, k);
-    return sh;
-  }
-  const missText = (m) => ({ weak: `step ${m.k + 1} has a weak syllable where a stress goes`, rhyme: `the rhyme slot (step ${m.k + 1}) wants a stressed syllable`, off: `a stress on step ${m.k + 1}, a weak slot` }[m.kind]);
-  /** A beat's words in bar r. */
-  const beatText = (r, b) => rows[r].cells.slice(b.a, b.z + 1).map((c) => c.trim()).filter(Boolean).join(' ').replace(/- /g, '').replace(/-$/, '');
-  /** A bar's last word. */
-  const endWord = (r) => { const w = TPL.wordsOf(rows[r].cells); return w.length ? w[w.length - 1].text.replace(/[^A-Za-z'’]/g, '') : ''; };
-  /** The written bar before row r in its section, and how its rhyme sound runs: { r, word, run }. */
-  function prevEnd(r) {
-    const sb = secBars(r);
-    for (let j = sb.indexOf(r) - 1; j >= 0; j--) {
-      const w = endWord(sb[j]);
-      if (w) return { r: sb[j], word: w, run: (endNow.get(sb[j]) || {}).run || 1 };
-    }
-    return null;
-  }
-  /** Write a phrase onto steps a.. of bar r, on the shape's slots (or spread over them when it doesn't fit). */
-  function putPhrase(r, a, z, text, slot) {
-    const R = rows[r], n = z - a + 1;
-    let steps = TPL.fit(text, slot);
-    const fits = !!steps;
-    if (!steps) steps = slot.split('').map((c, i) => (c === TPL.REST ? -1 : i)).filter((i) => i >= 0);
-    if (!steps.length) steps = range(n);
-    const cells = TPL.place(text, steps, n);
-    for (let i = 0; i < n; i++) R.cells[a + i] = cells[i];
-    // a word left hanging before it ("for-") ends where the phrase starts
-    let p = a - 1;
-    while (p >= 0 && !R.cells[p].trim()) p--;
-    if (p >= 0 && /\S-$/.test(R.cells[p].trim())) R.cells[p] = R.cells[p].trim().slice(0, -1);
-    commit();
-    sound('slot');
-    if (!fits) toast('That doesn’t match the shape — the marks show where', { label: 'Undo', fn: undo });
-    return fits;
-  }
-
-  /**
-   * The rhyme slot: what it wants (its stressed syllable, and any weak ones after it), the words
-   * that fit — rhyming with the bar before, or a new sound after a few bars on one — the brief's
-   * words first. Or type one.
-   */
-  function rhymeSheet(r) {
-    const R = rows[r], shape = R.shape || TPL.fromBar(R.cells, barView(R.cells).cls), want = TPL.rhymeWants(shape);
-    if (!want) { toast('Write the bar first — its last word is the rhyme'); return null; }
-    const prev = prevEnd(r);
-    let mode = prev && prev.run < 4 ? 'same' : 'new';
-    const bw = briefSet(f);
-    const sh = sheet({
-      title: 'The rhyme',
-      cls: 'tpl-sheet',
-      html: `<p class="msg">Step ${want.k + 1}: ${want.pattern === 'S' ? 'one stressed syllable' : `${want.pattern.length} syllables, stressed on the first`}. Decide what the bar says, then pick the word that says it.</p>
-        ${prev ? `<div class="seg wide" id="rmode"><button data-m="same">Rhymes with “${esc(prev.word)}” <i class="vw">${esc(syl.sound(prev.word))}</i></button><button data-m="new">A new sound</button></div>${prev.run >= 4 ? `<p class="hint">${prev.run} bars on this sound — switch it here if you like. The rhyme stays on the same step.</p>` : ''}` : ''}
-        <form class="search sm" id="rtf">${icon('pen', 'sm')}<input id="rtq" placeholder="Or type the word" autocomplete="off" autocapitalize="off" aria-label="Rhyme word"></form>
-        <div class="chips" id="rtl"><span class="hint-t">…</span></div>`,
-    });
-    const list = $('#rtl', sh.el);
-    const put = (w) => { putPhrase(r, want.k, want.z, w, shape.slice(want.k, want.z + 1).replace('R', 'S')); sh.close(); };
-    async function fill() {
-      $$('#rmode button', sh.el).forEach((b) => b.classList.toggle('on', b.dataset.m === mode));
-      list.innerHTML = '<span class="hint-t">…</span>';
-      let cands = [];
-      if (mode === 'same' && prev) {
-        const [p, n, vw] = await Promise.all([words.rhymes(prev.word, 'perfect'), words.rhymes(prev.word, 'near'), words.vowels(prev.word)]);
-        cands = [...p.list, ...n.list, ...vw.list].map((x) => x.word);
-      } else {
-        cands = [...bw, ...words.pool()];
-      }
-      if (sh.closed) return;
-      const seen = new Set();
-      let out = cands.filter((w) => w && !w.includes(' ') && !seen.has(w.toLowerCase()) && seen.add(w.toLowerCase()) && TPL.wordFits(w, want.pattern));
-      const on = (w) => bw.has(w.toLowerCase().replace(/[’']/g, ''));
-      out = [...out.filter(on), ...out.filter((w) => !on(w))].slice(0, 48);
-      const mine = prev && mode === 'same' ? syl.sound(prev.word) : '';
-      list.innerHTML = out.length ? out.map((w) => { const s = syl.sound(w); return `<button class="chip sm${on(w) ? ' br' : ''}" data-w="${esc(w)}">${esc(w)}${s ? `<i class="vw${s === mine ? ' same' : ''}">${esc(s)}</i>` : ''}</button>`; }).join('') : `<span class="hint-t">Nothing that fits ${want.pattern === 'S' ? 'one stressed syllable' : 'the shape'} — type one</span>`;
-    }
-    sh.el.addEventListener('click', (e) => {
-      const m = e.target.closest('[data-m]');
-      if (m) { mode = m.dataset.m; fill(); return; }
-      const c = e.target.closest('[data-w]');
-      if (c) put(c.dataset.w);
-    });
-    $('#rtf', sh.el).addEventListener('submit', (e) => { e.preventDefault(); const w = $('#rtq', sh.el).value.trim(); if (w) put(w); });
-    fill();
-    return sh;
-  }
-
-  /** Every written bar in your songs, a phrase a beat (cached until a song changes). */
-  let harvestMemo = { key: '', list: [] };
-  function harvested() {
-    const key = S.files.map((x) => `${x.id}:${x.updated || 0}`).join();
-    if (harvestMemo.key === key) return harvestMemo.list;
-    const seen = new Set(), list = [];
-    S.files.forEach((x) => (x.sheet || []).forEach((row0) => {
-      if (row0.type !== 'bar' || !row0.cells.some((c) => c.trim())) return;
-      TPL.beatPhrases(row0.cells, barView(row0.cells).cls).forEach((p) => { const k = p.text.toLowerCase(); if (!seen.has(k)) { seen.add(k); list.push(p); } });
-    }));
-    harvestMemo = { key, list };
-    return list;
-  }
-  /** Phrases from a bar's beats into your phrase bank, filed by shape. */
-  function savePhrases(r) {
-    const R = rows[r], ps = TPL.beatPhrases(R.cells, barView(R.cells).cls);
-    const have = new Set(S.phrases.map((p) => p.text.toLowerCase()));
-    const add = ps.filter((p) => !have.has(p.text.toLowerCase()));
-    if (!add.length) { toast(ps.length ? 'Those phrases are already saved' : 'No whole phrases in its beats yet'); return; }
-    S.phrases.unshift(...add.map((p) => ({ id: FP.uid(), text: p.text, shape: p.shape })));
-    keepPhrases();
-    sound('save');
-    toast(`${plural(add.length, 'phrase')} saved, filed by shape`);
-  }
-
-  /**
-   * One beat of a templated bar: its shape, and what fits it — your saved phrases, phrases from your
-   * songs, then words and little-word pairs (the brief's first). Type one to check it.
-   */
-  function beatSheet(r, bi) {
-    const R = rows[r], b = TPL.beats(R.shape)[bi], slot = b.shape;
-    const bw = briefSet(f), on = (t) => t.toLowerCase().split(/\s+/).some((w) => bw.has(w.replace(/[’']/g, '')));
-    const now = beatText(r, b);
-    const exact = (p) => p.shape === slot;
-    const mine = S.phrases.filter((p) => TPL.fit(p.text, slot)).sort((x, y) => exact(y) - exact(x)).slice(0, 20);
-    const theirs = harvested().filter((p) => TPL.fit(p.text, slot) && !mine.some((m) => m.text === p.text)).sort((x, y) => on(y.text) - on(x.text) || exact(y) - exact(x)).slice(0, 24);
-    // single words that fit, and a little word in front of one when the beat starts weak
-    const pool = [...new Set([...bw, ...words.pool()])].slice(0, 2500);
-    const single = pool.filter((w) => TPL.fit(w, slot)).sort((x, y) => on(y) - on(x)).slice(0, 24);
-    const lead = slot.replace(/·/g, '')[0] === 'w' ? TPL.SMALL.slice(0, 6).flatMap((s) => single.concat(pool.slice(0, 800)).filter((w) => TPL.fit(`${s} ${w}`, slot)).slice(0, 3).map((w) => `${s} ${w}`)).slice(0, 12) : [];
-    const chips = (l, cls = '') => l.map((t) => `<button class="chip sm${on(t.text || t) ? ' br' : ''} ${cls}" data-p="${esc(t.text || t)}">${esc(t.text || t)}${t.id ? `<span class="x" data-pdel="${t.id}" aria-label="Delete">×</span>` : ''}</button>`).join('');
-    const sh = sheet({
-      title: `Beat ${bi + 1}`,
-      cls: 'tpl-sheet',
-      html: `${tplStrip(slot)}<p class="msg">${esc(slot.split('').join(' '))} — stresses on the S, little words (the, I, to, it’s) on the w.${now ? ` Now: <b>${esc(now)}</b>` : ''}</p>
-        <form class="search sm" id="bpf">${icon('pen', 'sm')}<input id="bpq" placeholder="Type a phrase to check it" autocomplete="off" aria-label="Phrase"></form><p class="hint" id="bpok"></p>
-        ${mine.length ? `<div class="sec-h">Your phrases</div><div class="chips">${chips(mine)}</div>` : ''}
-        ${theirs.length ? `<div class="sec-h">From your songs</div><div class="chips">${chips(theirs)}</div>` : ''}
-        ${single.length || lead.length ? `<div class="sec-h">Words that fit</div><div class="chips">${chips([...single, ...lead])}</div>` : ''}
-        ${!mine.length && !theirs.length && !single.length && !lead.length ? '<p class="hint">Nothing saved fits this beat yet — type a phrase. Save phrases from finished bars and they’ll show here.</p>' : ''}
-        ${now ? `<button class="btn block" data-a="bpsave">${icon('bank', 'sm')}Save “${esc(now)}” as a phrase</button>` : ''}`,
-      actions: {
-        bpsave: () => {
-          if (S.phrases.some((p) => p.text.toLowerCase() === now.toLowerCase())) { toast('Already saved'); return; }
-          const cells = R.cells.slice(b.a, b.z + 1), v = barView(R.cells);
-          S.phrases.unshift({ id: FP.uid(), text: now, shape: cells.map((c, i) => (!c.trim() ? TPL.REST : v.cls[b.a + i] === 's1' ? 'S' : 'w')).join('') });
-          keepPhrases();
-          sh.close();
-          toast('Phrase saved, filed by its shape');
-        },
-      },
-    });
-    const q = $('#bpq', sh.el), ok = $('#bpok', sh.el);
-    q.addEventListener('input', () => { const t = q.value.trim(); ok.textContent = !t ? '' : TPL.fit(t, slot) ? `✓ Fits: ${TPL.phraseShape(t).split('').join(' ')}` : `✗ ${TPL.phraseShape(t).split('').join(' ')} doesn’t fit ${slot.split('').join(' ')}`; });
-    $('#bpf', sh.el).addEventListener('submit', (e) => { e.preventDefault(); const t = q.value.trim(); if (t) { putPhrase(r, b.a, b.z, t, slot); sh.close(); } });
-    sh.el.addEventListener('click', (e) => {
-      const d = e.target.closest('[data-pdel]');
-      if (d) { e.stopPropagation(); S.phrases = S.phrases.filter((p) => p.id !== d.dataset.pdel); keepPhrases(); d.closest('.chip').remove(); return; }
-      const c = e.target.closest('[data-p]');
-      if (c) { putPhrase(r, b.a, b.z, c.dataset.p, slot); sh.close(); }
-    });
-    return sh;
-  }
-
-  /** Hear a shape: a bar of clicks, then its syllables as blips (stresses and the rhyme loud). */
-  /** Hear a template (one shape, or 2–4 bars of them): a bar of clicks, then its slots as blips. */
-  const hearShape = (shapes) => {
-    const list = Array.isArray(shapes) ? shapes : [shapes], steps = [], strong = [], N = 48; // 48: 16ths and triplets both land on it
-    list.forEach((shape, j) => shape.split('').forEach((c, k) => {
-      const at = j * N + (k * N) / shape.length;
-      if (c !== TPL.REST) steps.push(at);
-      if (c === 'S' || c === 'R') strong.push(at);
-    }));
-    audio.previewRhythm({ steps, strong, n: N, bars: list.length, bpm: f.bpm });
-  };
-
-  /**
-   * Rhyme sounds by section: each written bar's end word, a letter for its sound (A, B…), whether it
-   * rhymes with the bar before or after (end rhymes are required), how long its sound has run; the
-   * section's chain for its label; and, with inner rhymes on, the stressed steps where one could go.
-   */
-  function rhymeMaps() {
-    const ends = new Map(), chainsOf = new Map(), inner = new Map(), blocks = new Map();
-    const vk = (w) => (w ? syl.vowelKey(w) : '');
-    // two words rhyme (or nearly) on their vowel sound; when only one has its dictionary sound yet, by spelling
-    const offV = (w) => { const k = syl.offlineKey(w).slice(2), m = k.match(/^[aeiouyAEIOUWYR]+/); return m ? m[0] : k; };
-    const rhymeish = (a, b) => vk(a) === vk(b) || (syl.rhymeKey(a)[0] !== syl.rhymeKey(b)[0] && offV(a) === offV(b));
-    let label = -1, sec = [];
-    const close = () => {
-      const reps = [], letters = [];
-      sec.forEach((i) => { const w = endWord(i); let at = reps.findIndex((x) => rhymeish(x, w)); if (at < 0) { reps.push(w); at = reps.length - 1; } letters.push(String.fromCharCode(65 + (at % 26))); });
-      sec.forEach((i, j) => {
-        const same = (o) => o >= 0 && o < sec.length && letters[o] === letters[j];
-        let run = 1;
-        while (j - run >= 0 && letters[j - run] === letters[j]) run++;
-        ends.set(i, { letter: letters[j], miss: sec.length > 1 && !same(j - 1) && !same(j + 1), run });
-      });
-      if (label >= 0 && letters.length > 1) chainsOf.set(label, letters.join(''));
-    };
-    rows.forEach((row, i) => {
-      if (row.type === 'label') { close(); label = i; sec = []; return; }
-      if (row.type !== 'bar') return;
-      if (row.shape) {
-        // the bar's place in its block: how many bars before it, in this section, share its shape
-        let p = i - 1;
-        while (p >= 0 && rows[p].type === 'blank') p--;
-        blocks.set(i, p >= 0 && rows[p].type === 'bar' && rows[p].shape === row.shape ? (blocks.get(p) || 1) + 1 : 1);
-      }
-      if (!endWord(i)) return;
-      sec.push(i);
-      if (S.settings.inner) {
-        const ws = TPL.wordsOf(row.cells), cls = barView(row.cells).cls, clean = (w) => w.text.replace(/[^A-Za-z'’]/g, ''), endW = clean(ws[ws.length - 1]);
-        const spots = new Set();
-        ws.slice(0, -1).forEach((w) => { if (clean(w) && !rhymeish(clean(w), endW)) w.ks.forEach((k) => { if (cls[k] === 's1') spots.add(k); }); });
-        if (spots.size) inner.set(i, spots);
-      }
-    });
-    close();
-    return { ends, chainsOf, inner, blocks };
-  }
+  // ---------------- templates (js/app/editor-templates.js) ----------------
+  let TM = null; // set up with the audio side, below
+  const templateSheet = (...a) => TM.templateSheet(...a);
+  const buildSheet = (...a) => TM.buildSheet(...a);
+  const rhymeSheet = (...a) => TM.rhymeSheet(...a);
+  const rhymeFirst = (...a) => TM.rhymeFirst(...a);
+  const rhymeMaps = () => TM.rhymeMaps();
+  const missText = (...a) => TM.missText(...a);
+  // what the last paint found: end rhymes, rhyme chains, inner-rhyme spots, where each bar sits in its block
   let endNow = new Map(), chainNow = new Map(), innerNow = new Map(), blockNow = new Map();
   /** With inner rhymes on, on one of the bar's stressed steps: its end word, for the strip to rhyme with. */
-  const innerTarget = () => (S.settings.inner && cur && innerNow.get(cur.r) && innerNow.get(cur.r).has(cur.k) ? endWord(cur.r) : '');
-  VA.inner = () => { S.settings.inner = !S.settings.inner; saveSettings(); paintAll(); const b = $('#innerb'); if (b) b.textContent = S.settings.inner ? 'on' : 'off'; updateStrip(true); };
+  const innerTarget = () => (S.settings.inner && cur && innerNow.get(cur.r) && innerNow.get(cur.r).has(cur.k) ? TM.endWord(cur.r) : '');
+
   // ---------------- stats and the syllable target ----------------
   /** How varied the song's cadences are, and where a run of the same one could switch up. */
   function cadenceLine() {
@@ -2508,10 +1771,8 @@ function Editor(id) {
   // ---------------- beat placement ----------------
   function beatChanged() {
     paintAll();
-    $('#songbeat').textContent = patName(f.beat.def);
     if (S.panel === 'beat') PBeat();
   }
-  VA.fdef = () => { if (S.panel !== 'beat') togglePanel('beat'); }; // one place for the beat: its panel
   VA['bar-pat'] = (el) => {
     const i = rowOf(el);
     const cur0 = rows[i].pat || null;
@@ -2566,7 +1827,8 @@ function Editor(id) {
     const R0 = cur && isBarRow(cur.r) ? rows[cur.r] : null;
     const weak = R0 && R0.shape && R0.shape[cur.k] === 'w' && !R0.cells[cur.k].trim();
     const smallChips = weak ? FP.tpl.SMALL.map((x) => `<button class="chip sm sw" data-a="ins" data-w="${esc(x)}" title="A little word for a weak slot">${esc(x)}</button>`).join('') : '';
-    const bankChips = smallChips + banked.map((x) => `<button class="chip sm bkc" data-a="bkins" data-id="${x.b.id}" title="From your bar bank${x.why.length ? ` — ${esc(x.why.join(', '))}` : ''}">${icon('bank', 'sm')}${esc(x.b.text)}</button>`).join('');
+    const stuck = onEmpty ? `<button class="chip sm stk" data-a="stuck" title="Ways into this bar, from your own material">${icon('sparkle', 'sm')}Stuck?</button>` : '';
+    const bankChips = stuck + smallChips + banked.map((x) => `<button class="chip sm bkc" data-a="bkins" data-id="${x.b.id}" title="From your bar bank${x.why.length ? ` — ${esc(x.why.join(', '))}` : ''}">${icon('bank', 'sm')}${esc(x.b.text)}</button>`).join('');
     if (!w) { stripEl.innerHTML = `${modeBtn}${bankChips}${bankChips ? '' : '<span class="hint-t">Rhymes show up here as you write</span>'}`; return; }
     const snd = syl.sound(w);
     const head = `${modeBtn}<button class="strip-mode" data-a="rhymes-open" aria-label="More rhymes for ${esc(w)}"><small>for</small>${esc(w)}${snd ? `<i class="vw">${esc(snd)}</i>` : ''}</button>${bankChips}`;
@@ -2588,6 +1850,62 @@ function Editor(id) {
     const have = new Set(list.map((x) => x.word.toLowerCase()));
     const more = vw.list.filter((x) => !have.has(x.word.toLowerCase())).slice(0, 16);
     if (more.length) stripEl.insertAdjacentHTML('beforeend', `<span class="strip-sep" title="Same vowel sound, other consonants">same vowel <i class="vw">${esc(vw.sound)}</i></span>${more.map((x) => `<button class="chip sm as" data-a="ins" data-w="${esc(x.word)}">${esc(x.word)}<sup>${x.n}</sup></button>`).join('')}`);
+  }
+  // ----- Stuck? on an empty bar: ways in, all from your own material -----
+  VA.stuck = () => { if (cur) stuckSheet(cur.r); };
+  function stuckSheet(r) {
+    const row = rows[r], n = lastPaint.n.get(row) || ord(r) + 1;
+    const prev = TM.prevEnd(r), picks = fillPicks(r).slice(0, 3);
+    const used = new Set(rows.flatMap((x) => (x.type === 'bar' ? barView(x.cells).text.toLowerCase().replace(/[’']/g, '').split(/[^a-z0-9]+/) : [])));
+    const brief = hasBrief(f) ? [...briefSet(f)].filter((w) => w.length > 2 && !used.has(w)).slice(0, 8) : [];
+    const prompts = hasBrief(f) ? FP.kit.briefPrompts(f.brief) : [];
+    const prompt = prompts.length ? prompts[Math.floor(Math.random() * prompts.length)] : '';
+    const last = S.templates.find((t) => t.id === S.settings.tplLast) || S.templates[0];
+    const sec = labelAbove(r);
+    const want = row.shape ? FP.tpl.rhymeWants(row.shape) : null;
+    const endK = want ? want.k : Math.round(row.cells.length * 0.75);
+    const sh = sheet({
+      title: `Stuck on bar ${n}?`,
+      cls: 'stuck',
+      html: `<p class="msg">Start from one of these — all from your own material.</p>
+        ${prev ? `<div class="sec-h">End on a rhyme for “${esc(prev.word)}”</div><div class="chips" id="stkr"><span class="hint-t">…</span></div>` : ''}
+        ${brief.length ? `<div class="sec-h">Words from your brief you haven’t used</div><div class="chips">${brief.map((w) => `<button class="chip sm br" data-sw="${esc(w)}">${esc(w)}</button>`).join('')}</div>` : ''}
+        ${prompt ? `<p class="stk-p">${icon('pen', 'sm')}${esc(prompt)}</p>` : ''}
+        ${picks.length ? `<div class="sec-h">Banked bars that fit</div>${picks.map((x) => `<button class="menu-i" data-sb="${x.b.id}">${icon('bank')}<span>${esc(x.b.text)}</span>${x.why.length ? `<small>${esc(x.why.join(' · '))}</small>` : ''}</button>`).join('')}` : ''}
+        <div class="sec-h">Or</div>
+        ${last ? `<button class="menu-i" data-a="stpl">${icon('tpl')}<span>Write into “${esc(last.name)}”</span><small>Your template on this bar — the rhyme first, then a beat at a time</small></button>` : ''}
+        ${sec >= 0 ? `<button class="menu-i" data-a="sflow">${icon('flow')}<span>Freewrite ${esc(rows[sec].text)} in Flow</span><small>Over the beat without stopping; keep what works</small></button>` : ''}
+        ${hasBrief(f) ? '' : `<button class="menu-i" data-a="sbrief">${icon('pen')}<span>Add a brief</span><small>What it’s about — its words and prompts show up here</small></button>`}`,
+      actions: {
+        stpl: () => { sh.close(); TM.useTemplate(r, last); },
+        sflow: () => { sh.close(); openFlow(sec); },
+        sbrief: () => { sh.close(); VA.brief(); },
+      },
+    });
+    sh.el.addEventListener('click', (e) => {
+      const rw = e.target.closest('[data-sr]'), bw = e.target.closest('[data-sw]'), bb = e.target.closest('[data-sb]');
+      if (!rw && !bw && !bb) return;
+      sh.close();
+      if (rows[r] !== row) return;
+      if (bb) { const b = bankBar(bb.dataset.sb); if (b) insertFromBank(r, b, { fit: S.settings.bankFit !== false }); return; }
+      if (rw) {
+        activate(r, endK);
+        insertWord(rw.dataset.sr);
+        activate(rows.indexOf(row), 0);
+        toast(`“${rw.dataset.sr}” at the end — now write up to it`);
+        return;
+      }
+      activate(r, 0);
+      insertWord(bw.dataset.sw);
+    });
+    if (prev) {
+      words.rhymes(prev.word, 'perfect').then((res) => {
+        const box2 = $('#stkr', sh.el);
+        if (!box2) return;
+        const list = res.list.filter((x) => !x.word.includes(' ')).slice(0, 12);
+        box2.innerHTML = list.length ? list.map((x) => `<button class="chip sm" data-sr="${esc(x.word)}">${esc(x.word)}<sup>${x.n}</sup></button>`).join('') : '<span class="hint-t">No perfect rhymes — try the Rhymes panel</span>';
+      }).catch(() => {});
+    }
   }
   VA['strip-mode'] = () => { stripMode = S.stripMode = stripMode === 'rhymes' ? 'bank' : 'rhymes'; updateStrip(true); };
   VA.bkins = (el) => { const b = bankBar(el.dataset.id); if (b && cur) insertFromBank(cur.r, b, { fit: S.settings.bankFit !== false }); };
@@ -2718,10 +2036,15 @@ function Editor(id) {
     get nowLine() { return nowLine; }, set nowLine(v) { nowLine = v; },
     get nowStep() { return nowStep; }, set nowStep(v) { nowStep = v; },
     get nowCell() { return nowCell; }, set nowCell(v) { nowCell = v; },
+    get lastPaint() { return lastPaint; }, get endNow() { return endNow; },
+    lastFilled, lastStep, ord, sound, hearBar: (...a) => hearBar(...a),
+    gs, drag, dockTop, dragEnd: (...a) => dragEnd(...a), isBarRow, rowOf,
     undo: () => undo(), fitCells: (text, i) => fitCells(text, i), fitText: (text, n, st) => fitText(text, n, st), activate: (r, k) => activate(r, k),
   };
-  const { PBeat, syncTransport, updateTransportUI, loadTrack, hearBar, hitsFor: beatHits, rehearse } = editorAudio(ed);
+  const { PBeat, syncTransport, updateTransportUI, loadTrack, hearBar, hitsFor: beatHits, rehearse, prompter } = editorAudio(ed);
   hitsFor = beatHits;
+  TM = editorTemplates(ed);
+  TA = editorArrange(ed);
 
   // ----- Flow mode: write without stopping (js/app/flow.js) -----
   let flow = null;
@@ -2815,7 +2138,7 @@ function Editor(id) {
   VA.apin = (el) => { el.classList.toggle('pinned', toggleBank(el.dataset.w)); renderBank(); };
 
 
-  E = { f, spb: 4, briefChanged, syncTransport, updateTransportUI, openBeat: () => { if (S.panel !== 'beat') togglePanel('beat'); }, rehearse: () => rehearse(0, rows.length - 1, f.title) };
+  E = { f, spb: 4, briefChanged, syncTransport, updateTransportUI, openBeat: () => { if (S.panel !== 'beat') togglePanel('beat'); }, rehearse: () => rehearse(0, rows.length - 1, f.title), prompter: () => prompter(cur ? cur.r : 0) };
   // new pronunciations repaint the sheet — but not mid-drag, which would pull the steps out from under it
   S.lex = () => { if (drag.on) drag.lexLater = true; else paintAll(); };
   loadTrack();
@@ -2834,13 +2157,10 @@ function Editor(id) {
     onScreen.disconnect();
     dragEnd(false);
     document.removeEventListener('keydown', onUndoKey);
+    document.removeEventListener('keydown', onHelpKey);
     document.removeEventListener('pointermove', onDragMove);
     document.removeEventListener('pointerup', onDragUp);
-    document.removeEventListener('pointermove', onBarDragMove);
-    document.removeEventListener('pointerup', onBarDragUp);
-    document.removeEventListener('pointercancel', onBarDragUp);
-    document.removeEventListener('keydown', onBarKey);
-    if (bd.ghost) { bd.ghost.remove(); bd.mark.remove(); document.body.classList.remove('bar-dragging'); }
+    TA.dispose();
     document.removeEventListener('pointercancel', onDragUp);
     dock.removeEventListener('pointerdown', onChipDown);
     dock.removeEventListener('touchmove', onChipTouch);

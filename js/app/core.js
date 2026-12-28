@@ -4,10 +4,12 @@
  */
 'use strict';
 
-const { db, syl, words, audio, rec, voice } = FP;
+const { db, syl, words, audio } = FP;
 
 // ---------- helpers ----------
+/** @type {(s: string, r?: ParentNode) => any} */
 const $ = (s, r = document) => r.querySelector(s);
+/** @type {(s: string, r?: ParentNode) => any[]} */
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const icon = (n, c = '') => `<svg class="i ${c}" aria-hidden="true"><use href="#i-${n}"/></svg>`;
@@ -274,7 +276,7 @@ function toast(msg, action) {
  * the finger pulls down and `canStart` agrees (e.g. the content is scrolled to the top); the
  * element follows the finger, and a long or quick pull closes it, otherwise it springs back.
  */
-function swipeDown(el, { onClose, canStart = () => true, base = '' }) {
+function swipeDown(el, { onClose, canStart = (_e) => true, base = '' }) {
   let y0 = 0, x0 = 0, dy = 0, t0 = 0, on = false, dead = false;
   el.addEventListener('touchstart', (e) => {
     if (e.touches.length > 1 || e.target.closest('input, textarea, select, .range, .seq, .rg')) { dead = true; return; }
@@ -308,6 +310,7 @@ function swipeDown(el, { onClose, canStart = () => true, base = '' }) {
 
 // ---------- sheets ----------
 const openSheets = [];
+/** @param {{ title?: string, html?: string, items?: any[], cls?: string, actions?: Object<string, Function> }} o */
 function sheet({ title, html = '', items, cls = '', actions = {} }) {
   $$('.coach').forEach((c) => c.remove()); // a tip doesn't outlive what it pointed at
   const wrap = document.createElement('div');
@@ -383,6 +386,30 @@ function confirmBox({ title, message, ok = 'OK', danger = false, cancel = 'Cance
   });
 }
 
+/** Every keyboard shortcut, in one sheet (? in a song, or Settings → Keyboard shortcuts). */
+const SHORTCUTS = [
+  ['Writing in a step', [
+    ['Space', 'Next step (a long word splits over the steps)'], ['Tab / Shift+Tab', 'Next / previous step'], ['Enter', 'Next bar'],
+    ['Backspace', 'Back a step, on an empty step'], ['↑ ↓', 'The step above / below'], ['Esc', 'Stop typing'],
+  ]],
+  ['The bar you’re in', [
+    ['Alt+B', 'Bar bank: fill it, or move / copy it there'], ['Alt+T', 'Template: use or save one'], ['Alt+H', 'Hear the bar'],
+    ['Alt+↑ / Alt+↓', 'Move the bar up / down'],
+  ]],
+  ['The song', [
+    ['Alt+P', 'Play / stop'], ['Alt+R', 'Rhymes panel'], ['Ctrl+Z', 'Undo'], ['Ctrl+Shift+Z / Ctrl+Y', 'Redo'], ['?', 'These shortcuts (outside a step)'], ['Esc', 'Close a sheet'],
+  ]],
+];
+function shortcutsSheet() {
+  const mac = /Mac|iPhone|iPad/.test(navigator.platform || '');
+  const k = (s) => (mac ? s.replace(/Alt\+/g, '⌥').replace(/Ctrl\+/g, '⌘') : s);
+  sheet({
+    title: 'Keyboard shortcuts',
+    cls: 'keys',
+    html: SHORTCUTS.map(([h, list]) => `<div class="sec-h">${esc(h)}</div><dl class="keys-l">${list.map(([key, what]) => `<div><dt>${k(key).split(' / ').map((x) => `<kbd>${esc(x)}</kbd>`).join(' / ')}</dt><dd>${esc(what)}</dd></div>`).join('')}</dl>`).join(''),
+  });
+}
+
 // ---------- if something breaks ----------
 // An uncaught error in the app's own code gets a calm card — lyrics are saved first — with a reload
 // and a ready-made bug report. Browser noise and expected failures (a dropped connection, a
@@ -454,11 +481,12 @@ function route(keepScroll) {
   else if (k === 'f') Folder(id);
   else if (k === 'b') BarBank();
   else if (k === 'beats') Beats();
+  else if (k === 'stats') Stats();
   else if (k === 'e') Editor(id);
   else Home();
   window.scrollTo(0, keepScroll ? y : 0);
   // slide in from the side you're heading: deeper (home → project → song) from the right
-  const depth = { p: 1, b: 1, w: 1, beats: 1, f: 2, e: 3 }[k] || 0;
+  const depth = { p: 1, b: 1, w: 1, beats: 1, stats: 1, f: 2, e: 3 }[k] || 0;
   if (!keepScroll && !calm() && depth !== lastDepth) {
     view.classList.remove('in-fwd', 'in-back');
     void view.offsetWidth;
@@ -470,6 +498,7 @@ let lastDepth = 0;
 
 window.addEventListener('fp:lexicon', () => { if (S.lex) S.lex(); });
 
+/** @param {{ back?: string, title?: string, sub?: string, right?: string, brand?: boolean, onTitle?: Function }} o */
 function setTop({ back, title, sub, right = '', brand, onTitle }) {
   const t = brand
     ? `<div class="tb-title"><span class="brand"><small>LosSoulx</small><span>Flow<b>Pad</b></span></span></div>`
@@ -598,7 +627,9 @@ function fileMenu(f, inEditor) {
       ...(isFreewrite(f) ? [] : [{ label: 'Steps', icon: 'flow', hint: (() => { const n = stageNext(f); return n ? `Next: ${n.label} · ${songLength(f)}` : `Every step done · ${songLength(f)}`; })(), onClick: () => finishSheet(f) }]),
       ...(isFreewrite(f) || statusOf(f) === 'done' ? [] : inWeek(f) ? [{ label: 'Park it', icon: 'pause', hint: 'Out of this week — it stays in Recent', onClick: () => { weekPark(f); toast(`“${f.title}” parked`); if (!S.cur) rerender(); } }] : [{ label: 'Back into this week', icon: 'play', hint: 'One of your two songs on the go', onClick: () => weekBack(f) }]),
       { label: 'Song brief', icon: 'pen', hint: briefLine(f) || 'What it’s about, its mood, the hook, key words', onClick: () => briefSheet(f, () => { if (inEditor && E && E.briefChanged) E.briefChanged(); }) },
+      ...(isFreewrite(f) || statusOf(f) === 'done' ? [] : [{ label: 'Due date', icon: 'flame', hint: dueInfo(f) ? dueInfo(f).text : 'When it should be done — counted down on its row', onClick: () => dueSheet(f, () => { if (!S.cur) rerender(); }) }]),
       ...(inEditor && E ? [{ label: 'Rehearse the song', icon: 'loop', hint: 'Loop it over the beat, words lit as you go', onClick: () => E.rehearse() }] : []),
+      ...(inEditor && E ? [{ label: 'Teleprompter', icon: 'play', hint: 'The whole song big, once through over the beat — to record or perform', onClick: () => E.prompter() }] : []),
       { label: 'Share & export…', icon: 'share', hint: 'Copy, PDF, .txt', onClick: () => shareMenu(f) },
       { label: 'Move to…', icon: 'move', onClick: () => moveFile(f) },
       { label: 'More…', icon: 'more', hint: 'Rename, duplicate, versions', onClick: () => fileMore(f, inEditor) },
@@ -640,22 +671,82 @@ function shareMenu(f) {
     items: [
       ...(navigator.share ? [{ label: 'Share lyrics', icon: 'share', onClick: () => { navigator.share({ title: f.title, text: `${f.title}\n\n${f.text}` }).catch(() => {}); markExported(f); } }] : []),
       { label: 'Copy lyrics', icon: 'file', onClick: async () => { try { await navigator.clipboard.writeText(f.text); toast('Lyrics copied'); markExported(f); } catch (e) { toast('Clipboard unavailable'); } } },
-      { label: 'Print or save as PDF', icon: 'download', hint: 'A clean lyric sheet', onClick: () => { printLyrics(f); markExported(f); } },
+      { label: 'PDF lyric sheet…', icon: 'download', hint: 'Section headings, bar numbers, tempo and key — print or save as PDF', onClick: () => printSheet(f) },
       { label: 'Download as text', icon: 'download', hint: '.txt', onClick: () => { download(`${f.title}.txt`, new Blob([`${f.title}\n\n${f.text}\n`], { type: 'text/plain' })); markExported(f); } },
+      { label: 'Text with timings', icon: 'download', hint: '.txt · each section and bar at its time over the beat', onClick: async () => { download(`${f.title} (timed).txt`, new Blob([await timedLyrics(f, false)], { type: 'text/plain' })); markExported(f); } },
+      { label: 'Timed lyrics (.lrc)', icon: 'download', hint: 'For players and karaoke apps that show lyrics in time', onClick: async () => { download(`${f.title}.lrc`, new Blob([await timedLyrics(f, true)], { type: 'text/plain' })); markExported(f); } },
     ],
   });
 }
-/** A print-only lyric sheet (sections as headings, stressed syllables in bold caps); the browser's print dialog saves it as PDF. */
-function printLyrics(f) {
+/** Where bar 1 falls in the song's imported beat (s), so timings line up with the beat file; 0 without one. */
+async function beatOffset(f) {
+  if (!f.track || !f.track.id) return 0;
+  try { const b = await db.get('beats', f.track.id); return (b && b.offset) || 0; } catch (e) { return 0; }
+}
+/** m:ss.s, and the .lrc form mm:ss.xx. */
+const clock = (t) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`;
+const lrcClock = (t) => `${String(Math.floor(t / 60)).padStart(2, '0')}:${(t % 60).toFixed(2).padStart(5, '0')}`;
+/**
+ * The lyrics with times: every bar (rests too) lasts a bar at the song's tempo, from bar 1 of the
+ * imported beat. Text: sections as headings with their start, each bar's line after its time. LRC:
+ * the standard timed-lyrics format, one [mm:ss.xx] line per written bar.
+ */
+async function timedLyrics(f, lrc) {
+  const off = await beatOffset(f), bar = 240 / (f.bpm || 90), out = [];
+  let i = 0;
+  for (const r of f.sheet || []) {
+    const t = off + i * bar;
+    if (r.type === 'label') { if (!lrc) out.push('', `[${r.text}]  ${clock(t)}`); continue; }
+    if (r.type !== 'bar') continue;
+    const text = barView(r.cells).text;
+    if (text) out.push(lrc ? `[${lrcClock(t)}]${text}` : `${clock(t).padStart(7)}  ${text}`);
+    i++;
+  }
+  const len = off + i * bar;
+  return lrc
+    ? `[ti:${f.title}]\n[length:${lrcClock(len).slice(0, 5)}]\n[re:LosSoulx FlowPad]\n${out.join('\n')}\n[${lrcClock(len)}]\n`
+    : `${f.title}\n${f.bpm} BPM · ${i} bars · ${clock(len)}${off ? ` · from bar 1 of the beat (${clock(off)} in)` : ''}\n${out.join('\n')}\n`;
+}
+/** The PDF lyric sheet's options (kept), then the print dialog. */
+function printSheet(f) {
+  const o = (S.settings.printOpts ||= { nums: true, bold: true, cols: false });
+  const sw = (k, label, sub) => `<label class="set-row"><div><div class="lbl">${label}</div><div class="sub">${sub}</div></div><input type="checkbox" class="switch" data-po="${k}" ${o[k] ? 'checked' : ''}></label>`;
+  const sh = sheet({
+    title: 'PDF lyric sheet',
+    html: `${sw('nums', 'Bar numbers', 'So a producer or engineer can say “bar 17”')}${sw('bold', 'Stresses in bold', 'Stressed syllables in bold caps — the cadence on paper')}${sw('cols', 'Two columns', 'A long song on fewer pages')}
+      <p class="src">Your browser’s print dialog saves it as a PDF (Destination → Save as PDF).</p>
+      <div class="sheet-actions"><button class="btn primary" data-a="pgo">${icon('download', 'sm')}Print or save as PDF</button></div>`,
+    actions: { pgo: () => { sh.close(); printLyrics(f, o); markExported(f); } },
+  });
+  sh.el.addEventListener('change', (e) => { const k = e.target.dataset.po; if (k) { o[k] = e.target.checked; saveSettings(); } });
+}
+/**
+ * A print-only lyric sheet: title, tempo, key and length; sections as headings with their bar count;
+ * optionally bar numbers, stressed syllables in bold caps, two columns. The browser's print dialog
+ * saves it as PDF.
+ */
+function printLyrics(f, o = { nums: false, bold: true, cols: false }) {
   const old = $('#print');
   if (old) old.remove();
   const sheetEl = document.createElement('div');
   sheetEl.id = 'print';
-  const line = (l) => syl.analyzeLine(l).tokens.map((t) => (!t.word || (t.syls[0] && t.syls[0].num) ? esc(t.text)
-    : t.syls.map((s) => (s.s === 1 ? `<b>${esc(s.t.toUpperCase())}</b>` : esc(s.t))).join(''))).join('');
-  sheetEl.innerHTML = `<h1>${esc(f.title)}</h1><p class="pmeta">${esc([pathOf(f), `${f.bpm} BPM`].filter(Boolean).join(' · '))}</p>`
-    + f.text.split('\n').map((l) => (!l.trim() ? '<div class="pgap"></div>' : isLabel(l) ? `<h2>${esc(l.trim().replace(/^\[|\]$/g, ''))}</h2>` : `<p>${line(l)}</p>`)).join('')
-    + '<p class="pfoot">LosSoulx FlowPad</p>';
+  sheetEl.className = o.cols ? 'pcols' : '';
+  const line = (l) => (!o.bold ? esc(l) : syl.analyzeLine(l).tokens.map((t) => (!t.word || (t.syls[0] && t.syls[0].num) ? esc(t.text)
+    : t.syls.map((s) => (s.s === 1 ? `<b>${esc(s.t.toUpperCase())}</b>` : esc(s.t))).join(''))).join(''));
+  const rows = f.sheet || [], tk = f.track && (typeof beatsCache !== 'undefined' && beatsCache || []).find((b) => b.id === f.track.id);
+  const key = tk && beatKey(tk);
+  const secBars = (i) => { let n = 0; for (let j = i + 1; j < rows.length && rows[j].type !== 'label'; j++) if (rows[j].type === 'bar') n++; return n; };
+  let n = 0;
+  const body = rows.map((r, i) => {
+    if (r.type === 'label') return `<h2>${esc(r.text)}${o.nums ? ` <span class="pbars">${plural(secBars(i), 'bar')}</span>` : ''}</h2>`;
+    if (r.type !== 'bar') return '<div class="pgap"></div>';
+    n++;
+    const text = barView(r.cells).text;
+    if (!text) return o.nums ? `<p class="prest"><span class="pn">${n}</span>—</p>` : '';
+    return `<p>${o.nums ? `<span class="pn">${n}</span>` : ''}${line(text)}</p>`;
+  }).join('');
+  sheetEl.innerHTML = `<h1>${esc(f.title)}</h1><p class="pmeta">${esc([pathOf(f), `${f.bpm} BPM`, key || '', songLength(f).split(' · ')[0], barsTime(n, f.bpm)].filter(Boolean).join(' · '))}</p>`
+    + `<div class="pbody">${body}</div><p class="pfoot">LosSoulx FlowPad</p>`;
   document.body.appendChild(sheetEl);
   const done = () => { sheetEl.remove(); window.removeEventListener('afterprint', done); };
   window.addEventListener('afterprint', done);
@@ -734,12 +825,24 @@ document.addEventListener('pointercancel', endHold, true);
 // =====================================================================
 // KEEPING LYRICS SAFE — everything lives in this browser's storage
 // =====================================================================
-let persisted = null; // true once the browser agrees not to clear our storage by itself
+let persisted = null; // true once the browser agrees not to clear our storage by itself; null: can't ask
+/** Ask the browser to keep our storage (at start, after installing, and from Settings). */
 async function protectStorage() {
   try {
     if (!navigator.storage || !navigator.storage.persist) return;
     persisted = (await navigator.storage.persisted()) || (await navigator.storage.persist());
   } catch (e) { /* not supported */ }
+}
+// installed to the home screen: browsers usually agree then
+window.addEventListener('appinstalled', () => { setTimeout(protectStorage, 1000); });
+const storageNote = () => (persisted ? 'On — the browser won’t clear your lyrics by itself' : persisted === false ? 'Off — tap to ask the browser again' : 'Not available in this browser');
+/** How much this device holds for FlowPad, e.g. "12 MB used". */
+async function storageUse() {
+  try {
+    if (!navigator.storage || !navigator.storage.estimate) return '';
+    const { usage } = await navigator.storage.estimate();
+    return usage == null ? '' : `${mb(usage)} used`;
+  } catch (e) { return ''; }
 }
 /** Saved rhythms (from before Rhythm went) as templates: their hits as stresses, the last one the rhyme. */
 const flowsAsTemplates = (flows, have = []) => flows
@@ -792,8 +895,15 @@ async function backupSheet(after) {
     items: [
       { label: 'Everything', icon: 'download', hint: `Songs, bar bank, patterns${what ? `, ${what}` : ''} · .zip · ${mb(size)}`, onClick: async () => { try { await exportFull(); } catch (e) { toast('Couldn’t pack the backup — try Lyrics only'); } if (after) after(); } },
       { label: 'Lyrics only', icon: 'file', hint: 'Songs, folders, bar bank and patterns · small .json', onClick: () => { exportBackup(); if (after) after(); } },
+      ...(takes.length ? [{ label: 'Delete old recordings', icon: 'trash', danger: true, hint: `${plural(takes.length, 'recording')} from before recording was removed · frees ${mb(takes.reduce((n, t) => n + ((t.blob && t.blob.size) || 0), 0))}`, onClick: () => deleteOldRecordings(takes) }] : []),
     ],
   });
+}
+/** Recording is gone from FlowPad; this frees the space its leftover takes still hold. */
+async function deleteOldRecordings(takes) {
+  if (!(await confirmBox({ title: 'Delete old recordings?', message: `${plural(takes.length, 'recording')} will be permanently deleted. Back up Everything first if you want to keep them.`, ok: 'Delete', danger: true }))) return;
+  await Promise.all(takes.map((t) => db.del('recordings', t.id)));
+  toast(`Deleted ${plural(takes.length, 'old recording')}`);
 }
 /** Restore a .json or .zip backup: added to the library, songs already here updated to it. */
 async function restoreBackup(fl) {

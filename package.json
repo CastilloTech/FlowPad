@@ -2,12 +2,16 @@
   "name": "flowpad",
   "version": "1.0.0",
   "private": true,
-  "description": "LosSoulx FlowPad — a minimalist, mobile-first rap writing app (PWA, no dependencies).",
+  "description": "LosSoulx FlowPad — a minimalist, mobile-first rap writing app (PWA, no runtime dependencies).",
   "scripts": {
     "start": "node server.js",
     "test": "node --test \"tests/*.test.cjs\"",
     "e2e": "node tests/e2e/run.mjs",
     "build": "node tools/build.mjs",
-    "check": "node tools/check.mjs"
+    "check": "node tools/check.mjs",
+    "typecheck": "node tools/typecheck.mjs"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3"
   }
 }

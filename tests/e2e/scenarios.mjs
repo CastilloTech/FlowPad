@@ -42,7 +42,8 @@ export default [
       window.print = () => { window.__printed = true; };
       document.querySelector('[data-a="fmenu"]').click(); await sleep(300);
       menu(/Share & export/).click(); await sleep(350);
-      menu(/Print/).click(); await sleep(200);
+      menu(/^PDF lyric sheet/).click(); await sleep(300);
+      document.querySelector('.sheet-wrap.open [data-a="pgo"]').click(); await sleep(200);
       out.print = { called: !!window.__printed, title: document.querySelector('#print h1')?.textContent, bold: document.querySelector('#print p b')?.textContent };
       return out;
     },
@@ -412,7 +413,7 @@ export default [
       if (!(await E2E.audioRuns())) return { skipped: 'audio clock does not run here' };
       await E2E.openSong(); await sleep(100);
       const out = { barsBefore: bars().length };
-      document.querySelector('[data-a="flow"]').click(); await sleep(400);
+      VA.flow(); await sleep(400); // (Freewrite opens it this way; songs reach it from a section)
       const inp = () => document.querySelector('#fmin');
       out.open = !!document.querySelector('.flowm') && document.activeElement === inp();
       out.playing = FP.audio.state().playing && T.drums;
@@ -474,6 +475,15 @@ export default [
       E2E.toastAct()?.click(); await sleep(700); // Open
       out.opened = location.hash === `#/e/${nf && nf.id}`;
       history.back(); await sleep(700);
+      // harvest into the bar bank: in they go; the same lines again ask first, and can be left out
+      const hvOpen = async () => { [...document.querySelectorAll('.blk.label')].find((l) => l.querySelector('.lb-t').textContent === 'Flow 1').click(); await sleep(300); menu(/^More…/).click(); await sleep(300); menu(/^Harvest lines/).click(); await sleep(300); document.querySelectorAll('.hv-l')[0].click(); document.querySelectorAll('.hv-l')[1].click(); await sleep(50); document.querySelector('[data-a="hvbank"]').click(); await sleep(500); };
+      const nb0 = S.bars.length;
+      await hvOpen();
+      out.hvBanked = S.bars.length - nb0;
+      await hvOpen();
+      out.hvAsk = { title: document.querySelector('.sheet-wrap.open:last-child .sheet-h h2')?.textContent, cancel: document.querySelector('.sheet-wrap.open:last-child [data-close].btn')?.textContent };
+      document.querySelector('.sheet-wrap.open:last-child [data-close].btn').click(); await sleep(500);
+      out.hvAgain = S.bars.length - nb0;
       out.label = labels.slice(-2).join(' | ');
       out.barsAfter = bars().length;
       out.lastLines = bars().slice(-6, -2).map((b) => b.querySelector('.bline').textContent.replace(/·/g, '').toLowerCase());
@@ -518,6 +528,9 @@ export default [
       assert.deepEqual(r.sectionLines, ['pen to the paper', 'never gonna taper']);
       assert.deepEqual(r.newSong, { bars: 1, text: 'late night thoughts in the city' });
       assert.ok(r.opened, 'Open goes to the new song');
+      assert.equal(r.hvBanked, 2, 'harvested into the bank');
+      assert.deepEqual(r.hvAsk, { title: 'Already in your bank', cancel: 'Don’t bank' });
+      assert.equal(r.hvAgain, 2, 'left out: not banked twice');
       assert.equal(r.barsAfter, r.barsBefore + 6);
       assert.deepEqual(r.lastLines.slice(0, 3), ['late night thoughts in the city', 'pen to the paper', 'never gonna taper']);
       assert.match(r.lastLines[3], /^this one is the paper \w+$/);
@@ -561,10 +574,24 @@ export default [
       out.beat = beat && { name: beat.name, bpm: beat.bpm, sections: beat.sections, type: beat.blob.type, same: await same(beat.blob, beatBytes) };
       out.take = take && { fileId: take.fileId === song.id, type: take.blob.type, same: await same(take.blob, takeBytes) };
       out.song = !!S.files.find((x) => x.id === song.id);
+      // recording is gone: Back up offers to clear the old takes out
+      closeAllSheets(); await sleep(300);
+      document.querySelector('[data-a="settings"]').click(); await sleep(300);
+      document.querySelector('#exp').click(); await sleep(400);
+      out.delHint = menu(/Delete old recordings/)?.querySelector('small')?.textContent;
+      menu(/Delete old recordings/).click(); await sleep(400);
+      top().querySelector('[data-a="yes"]').click(); await sleep(500);
+      out.takesLeft = (await FP.db.all('recordings')).length;
+      out.beatKept = !!(await FP.db.get('beats', 'b-test'));
+      closeAllSheets(); await sleep(300);
+      document.querySelector('[data-a="settings"]').click(); await sleep(300);
+      document.querySelector('#exp').click(); await sleep(400);
+      out.choicesAfter = [...top().querySelectorAll('.menu-i span')].map((x) => x.textContent);
+      closeAllSheets(); await sleep(300);
       return out;
     },
     check(r, assert) {
-      assert.deepEqual(r.choices, ['Everything', 'Lyrics only']);
+      assert.deepEqual(r.choices, ['Everything', 'Lyrics only', 'Delete old recordings']);
       assert.match(r.hint, /1 beat and 1 old recording · \.zip/);
       assert.match(r.name, /^flowpad-backup-\d{4}-\d\d-\d\d\.zip$/);
       assert.deepEqual(r.inZip, ['backup.json', 'beats/b-test.mp3', 'takes/t-test.webm']);
@@ -572,6 +599,10 @@ export default [
       assert.deepEqual(r.beat, { name: 'Test beat', bpm: 92, sections: [{ name: 'Intro', bars: 4 }], type: 'audio/mpeg', same: true });
       assert.deepEqual(r.take, { fileId: true, type: 'audio/webm', same: true });
       assert.ok(r.song);
+      assert.match(r.delHint, /^1 recording from before recording was removed · frees < 1 MB$/);
+      assert.equal(r.takesLeft, 0, 'old takes deleted');
+      assert.ok(r.beatKept, 'beats stay');
+      assert.deepEqual(r.choicesAfter, ['Everything', 'Lyrics only'], 'nothing left to delete: the option goes');
     },
   },
 
@@ -658,13 +689,12 @@ export default [
       ev.prompt = () => { prompted = true; };
       ev.userChoice = Promise.resolve({ outcome: 'accepted' });
       window.dispatchEvent(ev);
-      await sleep(300);
-      const card = document.querySelector('.notice');
+      const card = await E2E.until(() => document.querySelector('.notice [data-a="install"]') && document.querySelector('.notice'), 8000);
       const out = { card: card && card.querySelector('b').textContent };
-      document.querySelector('[data-a="install"]').click(); await sleep(300);
-      out.prompted = prompted;
-      window.dispatchEvent(new Event('appinstalled')); await sleep(300);
-      out.goneAfterInstall = !document.querySelector('.notice');
+      document.querySelector('[data-a="install"]').click();
+      out.prompted = !!(await E2E.until(() => prompted, 8000));
+      window.dispatchEvent(new Event('appinstalled'));
+      out.goneAfterInstall = !!(await E2E.until(() => !document.querySelector('.notice'), 8000));
       document.querySelector('[data-a="settings"]').click(); await sleep(300);
       out.links = [...document.querySelectorAll('.sheet a.menu-i')].map((a) => `${a.querySelector('span').textContent} → ${a.getAttribute('href')}`);
       out.privacy = await (await fetch('privacy.html')).text().then((t) => /<h1>Privacy<\/h1>/.test(t));
@@ -1004,7 +1034,7 @@ export default [
   },
 
   {
-    name: 'template, rhyme, fill: a bar’s stress shape held for 4 bars, rhyme slot first, beats filled by shape, checks, phrases, a variation',
+    name: 'template, rhyme, fill: a bar’s stress shape held for 4 bars, rhyme slot first, beats filled by shape, checks, phrases, yours only',
     async run() {
       const { sleep, bars, barRow, menu, until } = E2E;
       const METHOD = ['for-', 'get-', 'ting', '', 'sleep', 'I', 'stay', '', 'up', 'till', 'it’s', '', 'dawn', '', '', ''];
@@ -1083,12 +1113,10 @@ export default [
       // inner rhyme spots, from the builder
       await click('[data-a="binner"]');
       out.inner = bars()[0].querySelectorAll('.cell.inr').length;
-      // Template → vary it for the next block
+      // Template from the builder: just your templates — no variations, no starters
       await click('[data-a="btpl"]');
-      out.vars = [...top().querySelectorAll('[data-tv]')].length;
-      top().querySelector('[data-tv="0"]').click(); await sleep(500);
-      out.varToast = document.querySelector('#toast').textContent;
-      out.shapes2 = S.cur.sheet.filter((x) => x.type === 'bar').map((x) => (x.shape ? x.shape.slice(0, 4) : '-'));
+      out.heads = [...top().querySelectorAll('.sec-h')].map((h) => h.textContent);
+      out.vars = top().querySelectorAll('[data-tv]').length;
       document.querySelectorAll('.sheet-wrap.open [data-close]').forEach((b) => b.click()); await sleep(400);
       // a stress on a weak slot: marked, and counted in the chip; little words on an empty weak slot
       bars()[2].querySelectorAll('.cell')[0].click(); await sleep(200);
@@ -1105,13 +1133,12 @@ export default [
       top().querySelector('[data-a="bi-build"]').click(); await sleep(400);
       out.fromInfo = sheetH();
       document.querySelectorAll('.sheet-wrap.open [data-close]').forEach((b) => b.click()); await sleep(300);
-      // a section by template: blocks of 4, every other one a variation
+      // a section by template: every bar
       await E2E.songWith('Hook first', [{ type: 'label', text: 'Hook' }, barRow('')]);
       document.querySelector('.blk.label').click(); await sleep(300);
       menu(/^Write by template/).click(); await sleep(400);
       out.secTitle = sheetH();
-      const onBeat = [...top().querySelectorAll('[data-ti]')].find((b) => /On the beat/.test(b.textContent));
-      onBeat.click(); await sleep(500);
+      top().querySelector('[data-ti="0"]').click(); await sleep(500);
       out.secShapes = S.cur.sheet.filter((x) => x.type === 'bar').map((x) => x.shape);
       document.querySelectorAll('.sheet-wrap.open [data-close]').forEach((b) => b.click()); await sleep(300);
       // 2–4-bar templates: save bars 1–2 as one, use it over 4 bars — in order, round again
@@ -1142,7 +1169,7 @@ export default [
       assert.equal(r.own, 'w S w · | S w S · | S w w · | R · · ·');
       assert.equal(r.keepNote, 'Only 1 bar here has words or a template.');
       assert.match(r.savedToast, /Saved/);
-      assert.deepEqual(r.starters, ['Template 1', 'Pickup and land', 'On the beat', 'Talking']);
+      assert.deepEqual(r.starters, ['Template 1'], 'yours only: no starters');
       assert.equal(r.span, '4');
       assert.equal(r.toast, 'Template on bars 1–4 · rhyme firstUndo');
       assert.deepEqual(r.shapes, ['wSw·SwS·Sww·R···', 'wSw·SwS·Sww·R···', 'wSw·SwS·Sww·R···', 'wSw·SwS·Sww·R···'], 'held for a 4-bar block (a bar added)');
@@ -1166,10 +1193,8 @@ export default [
       assert.equal(r.saveToast, '4 phrases saved, filed by shape');
       assert.deepEqual(r.phrases, ['remember:wSw·', 'night I ride:SwS·', 'out till the:Sww·', 'gone:S···']);
       assert.ok(r.inner > 0, 'stressed steps that could take an inner rhyme are marked');
-      assert.ok(r.vars >= 2);
-      assert.equal(r.varToast, 'Template on bars 5–8 · rhyme firstUndo');
-      assert.deepEqual(r.shapes2.slice(0, 4), ['wSw·', 'wSw·', 'wSw·', 'wSw·']);
-      assert.equal(r.shapes2.length, 8);
+      assert.deepEqual(r.heads, ['Your templates']);
+      assert.equal(r.vars, 0);
       assert.equal(r.miss, 1);
       assert.equal(r.chip3, '1 off · 3/4');
       assert.deepEqual(r.small, ['the', 'I', 'to', 'it’s']);
@@ -1179,12 +1204,362 @@ export default [
       assert.equal(r.fromInfo, 'Build bar 3');
       assert.equal(r.secTitle, 'Write by template');
       assert.equal(r.secShapes.length, 4);
-      assert.ok(r.secShapes.every((x) => x === 'S···S···S···R···'));
+      assert.ok(r.secShapes.every((x) => x === 'wSw·SwS·Sww·R···'));
       assert.equal(r.keep2, 2);
       assert.equal(r.saved2, 2, 'a 2-bar template');
       assert.equal(r.saveTab, 'Save', 'a written bar without a template opens on Save');
       assert.equal(r.twoTag, '2 bars');
       assert.deepEqual(r.multi, [true, true, true, true, true], 'its two bars in order over 4 bars, the bars before left alone');
+    },
+  },
+
+  {
+    name: 'templates kept your way: pin, rename, reorder, delete with undo, last used on top, a banked bar saved as a template, Alt+B / Alt+T',
+    async run() {
+      const { sleep, bars, barRow, menu } = E2E;
+      S.templates = [
+        { id: 't-a', name: 'Alpha', shape: 'S···S···S···R···', user: true },
+        { id: 't-b', name: 'Bravo', shape: 'wSwSwSwSwSwSwR··', user: true },
+        { id: 't-c', name: 'Charlie', shape: '··Sw··Sw··Sw··R·', user: true },
+      ];
+      delete S.settings.tplLast;
+      await E2E.songWith('Kept', [{ type: 'label', text: 'Verse' }, barRow('I been on the road all night'), barRow('never stop until the light'), barRow('keep it moving')]);
+      const out = {};
+      const top = () => [...document.querySelectorAll('.sheet-wrap.open')].pop();
+      const names = () => [...top().querySelectorAll('.tpl-i .tpl-nm')].map((x) => x.textContent);
+      const openUse = async () => { bars()[0].querySelector('[data-a="bar-tpl"]').click(); await sleep(400); top().querySelector('[data-tab="use"]')?.click(); await sleep(300); };
+      const man = async (name, re) => {
+        const it = [...top().querySelectorAll('.tpl-i')].filter((x) => x.querySelector('.tpl-nm').textContent.startsWith(name)).pop();
+        it.querySelector('[data-tman]').click(); await sleep(350);
+        const items = [...top().querySelectorAll('.menu-i > span')].map((x) => x.textContent);
+        if (re) { [...top().querySelectorAll('.menu-i')].find((m) => re.test(m.textContent)).click(); await sleep(400); }
+        return items;
+      };
+      await openUse();
+      out.first = names();
+      out.noLast = !top().querySelector('.tpl-last');
+      out.menuA = await man('Alpha');
+      closeAllSheets(); await sleep(350);
+      await openUse();
+      await man('Charlie', /^Pin to the top/);
+      out.pinned = names();
+      await man('Bravo', /^Move up/);
+      out.moved = names();
+      await man('Alpha', /^Rename/);
+      top().querySelector('input').value = 'Alpha two';
+      top().querySelector('form').requestSubmit(); await sleep(400);
+      out.renamed = names();
+      await man('Bravo', /^Delete/);
+      out.deleted = names();
+      document.querySelector('#toast .toast-act').click(); await sleep(300);
+      out.undone = S.templates.map((t) => t.name);
+      out.stored = ((await FP.db.get('kv', 'templates')) || {}).list.map((t) => `${t.name}${t.pin ? '*' : ''}`);
+      // use one: next time it's on top as Last used
+      top().querySelector('#tspan [data-n="1"]').click(); await sleep(300);
+      [...top().querySelectorAll('[data-ti]')].find((b) => /Alpha two/.test(b.textContent)).click(); await sleep(500);
+      closeAllSheets(); await sleep(350);
+      out.shape0 = S.cur.sheet.filter((x) => x.type === 'bar')[0].shape;
+      await openUse();
+      out.last = [...top().querySelectorAll('.tpl-last .tpl-nm')].map((x) => x.textContent);
+      out.heads = [...top().querySelectorAll('.sec-h')].map((h) => h.textContent);
+      closeAllSheets(); await sleep(350);
+      // keyboard: in a step, Alt+T opens the template sheet, Alt+B the bank button's sheet
+      bars()[1].querySelectorAll('.cell')[0].click(); await sleep(250);
+      document.querySelector('#cin').dispatchEvent(new KeyboardEvent('keydown', { key: 't', code: 'KeyT', altKey: true, bubbles: true, cancelable: true })); await sleep(400);
+      out.altT = top()?.querySelector('.sheet-h h2')?.textContent;
+      closeAllSheets(); await sleep(350);
+      bars()[1].querySelectorAll('.cell')[0].click(); await sleep(250);
+      document.querySelector('#cin').dispatchEvent(new KeyboardEvent('keydown', { key: 'b', code: 'KeyB', altKey: true, bubbles: true, cancelable: true })); await sleep(400);
+      out.altB = { title: top()?.querySelector('.sheet-h h2')?.textContent, items: [...top().querySelectorAll('.menu-i > span')].map((x) => x.textContent).slice(0, 2) };
+      closeAllSheets(); await sleep(350);
+      out.titles = [...bars()[0].querySelectorAll('.bi-ic')].map((b) => b.title);
+      // a banked bar → Save as template
+      await bankAdd(SH.spreadCells('city lights glow all night', 'even'), S.cur);
+      location.hash = '#/b'; await sleep(400);
+      // typed straight into the bank: banked, listed, said so
+      GA.bknew(); await sleep(350);
+      top().querySelector('input').value = 'typed in by hand';
+      top().querySelector('form').requestSubmit(); await sleep(500);
+      out.typed = { toast: document.querySelector('#toast').textContent, listed: [...document.querySelectorAll('#bl .row')].some((r) => /typed in by hand/.test(r.textContent)) };
+      [...document.querySelectorAll('#bl .row')].find((r) => /city lights/.test(r.textContent)).click(); await sleep(350);
+      menu(/^Save as template/).click(); await sleep(350);
+      out.askName = top().querySelector('input').value;
+      top().querySelector('form').requestSubmit(); await sleep(400);
+      for (let i = 0; i < 40 && !/Saved as a template/.test(document.querySelector('#toast').textContent); i++) await sleep(100);
+      out.bankToast = document.querySelector('#toast').textContent;
+      const t = S.templates.find((x) => x.note === 'city lights glow all night');
+      out.fromBank = t && { name: t.name, at: S.templates.indexOf(t), len: t.shape.length, rhyme: t.shape.includes('R') };
+      closeAllSheets(); await sleep(300);
+      return out;
+    },
+    check(r, assert) {
+      assert.deepEqual(r.first, ['Alpha', 'Bravo', 'Charlie']);
+      assert.ok(r.noLast, 'nothing used yet: no Last used');
+      assert.deepEqual(r.menuA, ['Pin to the top', 'Rename', 'Move down', 'Delete'], 'the first one can’t move up');
+      assert.deepEqual(r.pinned, ['Charlie pinned', 'Alpha', 'Bravo']);
+      assert.deepEqual(r.moved, ['Charlie pinned', 'Bravo', 'Alpha']);
+      assert.deepEqual(r.renamed, ['Charlie pinned', 'Bravo', 'Alpha two']);
+      assert.deepEqual(r.deleted, ['Charlie pinned', 'Alpha two']);
+      assert.deepEqual(r.undone, ['Charlie', 'Bravo', 'Alpha two'], 'Undo puts it back where it was');
+      assert.deepEqual(r.stored, ['Charlie*', 'Bravo', 'Alpha two'], 'kept');
+      assert.equal(r.shape0, 'S···S···S···R···');
+      assert.deepEqual(r.last, ['Alpha two']);
+      assert.deepEqual(r.heads, ['Last used', 'Your templates']);
+      assert.match(r.altT, /^Template · bar 2$/);
+      assert.deepEqual(r.altB, { title: 'Bar 2 · bar bank', items: ['Move to bar bank', 'Copy to bar bank'] });
+      assert.deepEqual(r.titles, ['Move or copy to the bar bank (Alt+B)', 'Use or save a template (Alt+T)']);
+      assert.deepEqual(r.typed, { toast: 'Banked', listed: true }, 'Type a bar in: banked and listed');
+      assert.equal(r.askName, 'city lights glow all');
+      assert.match(r.bankToast, /^Saved as a template/);
+      assert.deepEqual(r.fromBank, { name: 'city lights glow all', at: 1, len: 16, rhyme: true }, 'after the pinned one');
+    },
+  },
+
+  {
+    name: 'no repeats in the bank, keys for everything, storage kept: a line you nearly have asks first, Alt+H / R / P, the ? sheet, storage protection in Settings',
+    async run() {
+      const { sleep, bars, barRow, menu } = E2E;
+      S.bars = []; await FP.db.clear?.('bars');
+      await bankAdd(SH.spreadCells('i been on the road, all night!', 'even'), null);
+      await bankAdd(SH.spreadCells('never stop until the lights', 'even'), null);
+      await E2E.songWith('Twins', [{ type: 'label', text: 'Verse' }, barRow('I been on the road all night'), barRow('never stop until the light'), barRow('keep it moving on')]);
+      const out = {};
+      const top = () => [...document.querySelectorAll('.sheet-wrap.open')].pop();
+      const n0 = S.bars.length;
+      // Copy, same words: asks; closing it does nothing; Keep both banks it
+      bars()[0].querySelector('[data-a="bar-bank"]').click(); await sleep(350);
+      menu(/^Copy to bar bank/).click(); await sleep(400);
+      out.sameTitle = top().querySelector('.sheet-h h2').textContent;
+      out.sameQuotes = top().querySelectorAll('.twin-l').length;
+      top().querySelector('[data-close]').click(); await sleep(400);
+      out.afterClose = S.bars.length - n0;
+      bars()[0].querySelector('[data-a="bar-bank"]').click(); await sleep(350);
+      menu(/^Copy to bar bank/).click(); await sleep(400);
+      top().querySelector('[data-a="twboth"]').click(); await sleep(500);
+      out.afterBoth = S.bars.length - n0;
+      // Move, nearly the same: take it out of the song only
+      bars()[1].querySelector('[data-a="bar-bank"]').click(); await sleep(350);
+      menu(/^Move to bar bank/).click(); await sleep(400);
+      out.nearTitle = top().querySelector('.sheet-h h2').textContent;
+      out.nearQuotes = [...top().querySelectorAll('.twin-l')].map((x) => x.textContent);
+      out.nearOpts = [...top().querySelectorAll('.twin-a .menu-i > span')].map((x) => x.textContent);
+      top().querySelector('[data-a="twskip"]').click(); await sleep(500);
+      out.moved = { banked: S.bars.length - n0, bars: S.cur.sheet.filter((x) => x.type === 'bar').length, toast: document.querySelector('#toast').firstChild.textContent };
+      document.querySelector('#toast .toast-act').click(); await sleep(400);
+      out.undone = S.cur.sheet.filter((x) => x.type === 'bar').length;
+      // a different line goes straight in
+      bars()[2].querySelector('[data-a="bar-bank"]').click(); await sleep(350);
+      menu(/^Copy to bar bank/).click(); await sleep(500);
+      out.newLine = { banked: S.bars.length - n0, sheet: !!document.querySelector('.sheet-wrap.open .twin') };
+      // keys: in a step
+      bars()[0].querySelectorAll('.cell')[0].click(); await sleep(250);
+      const alt = async (code) => { document.querySelector('#cin').dispatchEvent(new KeyboardEvent('keydown', { key: code.slice(3).toLowerCase(), code, altKey: true, bubbles: true, cancelable: true })); await sleep(400); };
+      await alt('KeyR');
+      out.altR = S.panel;
+      await alt('KeyR');
+      const playing = (want) => E2E.until(() => FP.audio.state().playing === want, 8000).then((v) => !!v);
+      await alt('KeyP');
+      out.altP = await playing(true);
+      await alt('KeyP');
+      out.altP2 = !(await playing(false));
+      await alt('KeyH');
+      out.altH = await playing(true);
+      FP.audio.stop(); await sleep(200);
+      document.querySelector('#cin').blur(); await sleep(150);
+      // ? lists them all
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '?', bubbles: true, cancelable: true })); await sleep(400);
+      out.help = { title: top()?.querySelector('.sheet-h h2')?.textContent, heads: [...top().querySelectorAll('.sec-h')].map((h) => h.textContent), keys: [...top().querySelectorAll('kbd')].map((k) => k.textContent) };
+      closeAllSheets(); await sleep(350);
+      // typed into the bank: a near repeat, not banked
+      location.hash = '#/b'; await sleep(400);
+      const nb = S.bars.length;
+      GA.bknew(); await sleep(350);
+      top().querySelector('input').value = 'keep it movin on!';
+      top().querySelector('form').requestSubmit(); await sleep(500);
+      out.typedTitle = top()?.querySelector('.sheet-h h2')?.textContent;
+      top().querySelector('[data-a="twskip"]').click(); await sleep(400);
+      out.typedSkipped = S.bars.length === nb;
+      // Settings: shortcuts and storage protection
+      location.hash = '#/'; await sleep(300);
+      document.querySelector('[data-a="settings"]').click(); await sleep(400);
+      out.prot = document.querySelector('#protv')?.textContent;
+      const k = document.querySelector('#keys');
+      if (k) { k.click(); await sleep(350); out.keysFromSettings = top().querySelector('.sheet-h h2').textContent; }
+      closeAllSheets(); await sleep(300);
+      return out;
+    },
+    check(r, assert) {
+      assert.equal(r.sameTitle, 'Already in your bank');
+      assert.equal(r.sameQuotes, 1, 'the same line: shown once');
+      assert.equal(r.afterClose, 0, 'closed: nothing banked');
+      assert.equal(r.afterBoth, 1, 'Keep both: banked');
+      assert.equal(r.nearTitle, 'Nearly in your bank');
+      assert.deepEqual(r.nearQuotes, ['“never stop until the lights”', '“never stop until the light”']);
+      assert.deepEqual(r.nearOpts, ['Keep both', 'Just take it out of the song']);
+      assert.deepEqual(r.moved, { banked: 1, bars: 2, toast: 'Taken out of the song — it’s in the bank already' });
+      assert.equal(r.undone, 3);
+      assert.deepEqual(r.newLine, { banked: 2, sheet: false }, 'a new line: no question');
+      assert.equal(r.altR, 'rhymes');
+      assert.equal(r.altP, true);
+      assert.equal(r.altP2, false);
+      assert.equal(r.altH, true, 'Alt+H hears the bar');
+      assert.equal(r.help.title, 'Keyboard shortcuts');
+      assert.deepEqual(r.help.heads, ['Writing in a step', 'The bar you’re in', 'The song']);
+      for (const k of ['Alt+B', 'Alt+T', 'Alt+H', 'Alt+P', 'Alt+R', 'Alt+↑', '?']) assert.ok(r.help.keys.includes(k), k);
+      assert.equal(r.typedTitle, 'Nearly in your bank');
+      assert.ok(r.typedSkipped);
+      assert.match(r.prot, /^(On|Off|Not available)/);
+      if (r.keysFromSettings) assert.equal(r.keysFromSettings, 'Keyboard shortcuts');
+    },
+  },
+
+  {
+    name: 'teleprompter: the whole song big with its sections, played once from a count-in, pause, size, mirror, tap a line to start there',
+    audio: true,
+    async run() {
+      const { sleep, menu, until } = E2E;
+      if (!(await E2E.audioRuns())) return { skipped: 'audio clock does not run here' };
+      await E2E.songWith('Prompt', [{ type: 'label', text: 'Verse' }, E2E.barRow('I been on the road all night'), E2E.barRow('never stop until the light'), { type: 'label', text: 'Hook' }, E2E.barRow('we ride we ride')], 120);
+      const out = {};
+      document.querySelector('[data-a="fmenu"]').click(); await sleep(300);
+      menu(/^Teleprompter/).click();
+      await until(() => document.querySelector('.prm .rh-l.now'), 8000);
+      const P = () => document.querySelector('.prm');
+      out.open = { secs: [...P().querySelectorAll('.pm-sec')].map((x) => x.textContent), lines: P().querySelectorAll('.rh-l').length, now: !!P().querySelector('.rh-l.now'), playing: FP.audio.state().playing, btn: P().querySelector('#pmplay').textContent };
+      const sz = S.settings.promptSize || 34;
+      P().querySelector('#pmup').click(); await sleep(100);
+      out.bigger = (S.settings.promptSize || 34) - sz;
+      P().querySelector('#pmmir').click(); await sleep(100);
+      out.mirror = P().classList.contains('mir');
+      P().querySelector('#pmmir').click(); await sleep(100);
+      P().querySelector('#pmplay').click();
+      out.paused = { btn: P().querySelector('#pmplay').textContent, stopped: !!(await until(() => !FP.audio.state().playing, 4000)) };
+      // tap the hook's line: it starts there
+      const hook = [...P().querySelectorAll('.rh-l')].pop();
+      hook.click();
+      out.fromHook = !!(await until(() => hook.classList.contains('now'), 8000)) && [...P().querySelectorAll('.rh-l.done')].length === 2;
+      P().querySelector('#pmdone').click(); await sleep(300);
+      out.closed = !document.querySelector('.prm') && !FP.audio.state().playing;
+      out.rehearsed = !!(S.cur.finish && S.cur.finish.rehearsed);
+      return out;
+    },
+    check(r, assert) {
+      assert.deepEqual(r.open, { secs: ['Verse', 'Hook'], lines: 3, now: true, playing: true, btn: 'Pause' });
+      assert.equal(r.bigger, 4);
+      assert.ok(r.mirror);
+      assert.deepEqual(r.paused, { btn: 'Play', stopped: true });
+      assert.ok(r.fromHook, 'a tapped line starts there, the lines before it marked done');
+      assert.ok(r.closed);
+      assert.ok(r.rehearsed, 'counts as rehearsing');
+    },
+  },
+
+  {
+    name: 'finishing tools: Stuck? on an empty bar, due dates on rows, search everything, stats, timed exports and the PDF options, the tour',
+    async run() {
+      const { sleep, bars, barRow, menu, until } = E2E;
+      const out = { tourCard: !!document.querySelector('.tourc') };
+      S.templates = [{ id: 't-z', name: 'Zigzag flow', shape: 'S···S···S···R···', user: true }];
+      const f = await E2E.songWith('Hometown', [{ type: 'label', text: 'Verse' }, barRow('I been on the road all night'), barRow('')], 90, { brief: { topic: 'Leaving my hometown', words: ['highway'] } });
+      const top = () => [...document.querySelectorAll('.sheet-wrap.open')].pop();
+      // Stuck? on the empty bar
+      bars()[1].querySelectorAll('.cell')[0].click(); await sleep(400);
+      out.stuckChip = !!document.querySelector('.strip [data-a="stuck"]');
+      document.querySelector('.strip [data-a="stuck"]').click(); await sleep(400);
+      out.stuck = { title: top().querySelector('.sheet-h h2').textContent, heads: [...top().querySelectorAll('.sec-h')].map((h) => h.textContent), items: [...top().querySelectorAll('.menu-i > span')].map((x) => x.textContent) };
+      top().querySelector('[data-sw="highway"]').click(); await sleep(400);
+      out.stuckPut = barView(S.cur.sheet.filter((x) => x.type === 'bar')[1].cells).text;
+      // a due date, from the song's menu
+      document.querySelector('[data-a="fmenu"]').click(); await sleep(300);
+      menu(/^Due date/).click(); await sleep(300);
+      [...top().querySelectorAll('[data-due]')].find((b) => b.textContent === 'Tomorrow').click(); await sleep(300);
+      out.due = { set: f.due === addDays(dayKey(), 1), toast: document.querySelector('#toast').textContent };
+      // timed exports and the PDF sheet
+      const files = [];
+      window.download = (name, blob) => files.push({ name, blob });
+      window.print = () => {};
+      document.querySelector('[data-a="fmenu"]').click(); await sleep(300);
+      menu(/^Share & export/).click(); await sleep(300);
+      out.exports = [...top().querySelectorAll('.menu-i > span')].map((x) => x.textContent);
+      menu(/^Text with timings/).click(); await sleep(500);
+      document.querySelector('[data-a="fmenu"]').click(); await sleep(300);
+      menu(/^Share & export/).click(); await sleep(300);
+      menu(/^Timed lyrics/).click(); await sleep(500);
+      out.timed = await files[0].blob.text();
+      out.lrc = await files[1].blob.text();
+      out.names = files.map((x) => x.name);
+      printSheet(f); await sleep(300);
+      const nums = top().querySelector('[data-po="nums"]');
+      if (!nums.checked) { nums.click(); await sleep(50); }
+      top().querySelector('[data-a="pgo"]').click(); await sleep(300);
+      out.pdf = { h2: [...document.querySelectorAll('#print h2')].map((h) => h.textContent), nums: [...document.querySelectorAll('#print .pn')].map((x) => x.textContent), meta: document.querySelector('#print .pmeta').textContent };
+      document.querySelector('#print')?.remove();
+      // home: the row counts down; then late (the exports above finished the song: a done song has no due date, so not done again)
+      delete f.finish.exported; await saveNow('files', f);
+      location.hash = '#/'; await sleep(500);
+      const rowOf = () => [...document.querySelectorAll('.row')].find((x) => /Hometown/.test(x.querySelector('.row-t')?.textContent || ''))?.querySelector('.row-s')?.textContent || '';
+      out.rowDue = rowOf();
+      f.due = addDays(dayKey(), -2); rerender(); await sleep(300);
+      out.rowLate = rowOf();
+      // search everything
+      const q = document.querySelector('#q');
+      const search = async (v) => { q.value = v; q.dispatchEvent(new Event('input', { bubbles: true })); await sleep(400); return [...document.querySelectorAll('#results .sec-h')].map((h) => h.firstChild.textContent.trim()); };
+      out.sTpl = await search('zigzag');
+      document.querySelector('#results [data-a="tplhit"]').click(); await sleep(300);
+      out.tplSheet = { title: top().querySelector('.sheet-h h2').textContent, shape: top().querySelector('.tpl-shape')?.textContent };
+      closeAllSheets(); await sleep(300);
+      out.sPlace = await search('songs');
+      await search('');
+      // stats
+      location.hash = '#/stats'; await sleep(500);
+      out.stats = { title: document.querySelector('.tb-t')?.textContent, tiles: document.querySelectorAll('.st-tile').length, charts: document.querySelectorAll('.stc, .st-none').length, weeks: document.querySelectorAll('#stw .stc-col').length, ref: document.querySelector('#std .stc-ref span')?.textContent, table: document.querySelectorAll('#stw tr').length };
+      const col = [...document.querySelectorAll('#stw .stc-col')].pop();
+      col.click(); await sleep(50);
+      out.stats.cap = document.querySelector('#stw .stc-cap').textContent === col.dataset.cap;
+      const after = (re) => [...document.querySelectorAll('.st-h')].find((h) => re.test(h.textContent))?.nextElementSibling;
+      out.stats.sounds = after(/Sounds/).querySelectorAll('li').length > 0;
+      out.stats.tpl = after(/Templates/).textContent.slice(0, 30);
+      // the tour, from Settings
+      location.hash = '#/'; await sleep(400);
+      document.querySelector('[data-a="settings"]').click(); await sleep(300);
+      document.querySelector('#retour').click(); await sleep(400);
+      const card = () => document.querySelector('.tour-card b')?.textContent;
+      out.tour = [card()];
+      document.querySelector('.tour-card [data-t="next"]').click();
+      await until(() => /Write a bar/.test(card() || ''), 8000);
+      out.tour.push(card(), S.cur && S.cur.title, !document.querySelector('.tour-ring').hidden);
+      bars()[0].querySelectorAll('.cell')[0].click(); await sleep(250);
+      await E2E.type('hello there '); await sleep(300);
+      await until(() => /Bank it/.test(card() || ''), 5000);
+      out.tour.push(card());
+      for (let i = 0; i < 3; i++) { document.querySelector('.tour-card [data-t="next"]').click(); await sleep(250); out.tour.push(card()); }
+      document.querySelector('.tour-card [data-t="next"]').click(); await sleep(250);
+      out.tourGone = !document.querySelector('.tour') && S.settings.toured === true;
+      return out;
+    },
+    check(r, assert) {
+      assert.ok(r.tourCard, 'new here: the tour is offered on the home screen');
+      assert.ok(r.stuckChip, 'Stuck? on an empty bar');
+      assert.equal(r.stuck.title, 'Stuck on bar 2?');
+      assert.ok(r.stuck.heads.includes('End on a rhyme for “night”') && r.stuck.heads.includes('Words from your brief you haven’t used'), r.stuck.heads.join(' | '));
+      assert.ok(r.stuck.items.includes('Write into “Zigzag flow”') && r.stuck.items.includes('Freewrite Verse in Flow'), r.stuck.items.join(' | '));
+      assert.equal(r.stuckPut, 'highway');
+      assert.deepEqual(r.due, { set: true, toast: '“Hometown” due tomorrow' });
+      for (const x of ['PDF lyric sheet…', 'Download as text', 'Text with timings', 'Timed lyrics (.lrc)']) assert.ok(r.exports.includes(x), x);
+      assert.match(r.timed, /^Hometown\n90 BPM · 2 bars · 0:05\.3\n\n\[Verse\]  0:00\.0\n 0:00\.0  I been on the road all night\n 0:02\.7  highway\n$/, r.timed);
+      assert.match(r.lrc, /\[ti:Hometown\]\n\[length:00:05\]\n\[re:LosSoulx FlowPad\]\n\[00:00\.00\]I been on the road all night\n\[00:02\.67\]highway\n\[00:05\.33\]\n/, r.lrc);
+      assert.deepEqual(r.names, ['Hometown (timed).txt', 'Hometown.lrc']);
+      assert.deepEqual(r.pdf.h2, ['Verse 2 bars']);
+      assert.deepEqual(r.pdf.nums, ['1', '2']);
+      assert.match(r.pdf.meta, /90 BPM · 2 bars · 0:05/);
+      assert.match(r.rowDue, /^due tomorrow · /);
+      assert.match(r.rowLate, /^2 days late · /);
+      assert.deepEqual(r.sTpl, ['Templates']);
+      assert.deepEqual(r.tplSheet, { title: 'Zigzag flow', shape: 'S · · · | S · · · | S · · · | R · · ·' });
+      assert.ok(r.sPlace.includes('Projects and folders'), r.sPlace.join(' | '));
+      assert.deepEqual(r.stats, { title: 'Stats', tiles: 4, charts: 3, weeks: 12, ref: '2 a week', table: 12, cap: true, sounds: true, tpl: 'Templates on your bars show up' }, 'no template on a bar yet: says how');
+      assert.deepEqual(r.tour, ['Welcome to FlowPad', '1 · Write a bar', 'Practice song', true, '2 · Bank it', '3 · Save its rhythm', '4 · Finish it', 'That’s the loop']);
+      assert.ok(r.tourGone);
     },
   },
 
@@ -1312,9 +1687,10 @@ export default [
       document.querySelector('.sheet [data-a="vcopy"]').click(); await sleep(900);
       out.copyTitle = document.querySelector('.tb-t')?.textContent;
       // a template over a whole section keeps a version first
+      S.templates = [{ id: 't-v', name: 'Mine', shape: 'S···S···S···R···', user: true }, ...S.templates];
       document.querySelector('.blk.label').click(); await sleep(300);
       menu(/^Write by template/).click(); await sleep(400);
-      [...document.querySelectorAll('.sheet-wrap.open [data-ti]')].find((b) => /On the beat/.test(b.textContent)).click(); await sleep(600);
+      document.querySelector('.sheet-wrap.open [data-ti="0"]').click(); await sleep(600);
       closeAllSheets(); await sleep(200);
       out.beforeFlow = (await versions()).some((v) => v.reason === 'Before a template over a section');
       out.original = original;
@@ -1333,7 +1709,7 @@ export default [
   },
 
   {
-    name: 'simple UI: New song first, beat chip opens the Beat panel, no recording anywhere',
+    name: 'simple UI: New song first, no Flow or beat chip in songs, no recording anywhere',
     async run() {
       const { sleep, menu } = E2E;
       const out = {};
@@ -1342,7 +1718,8 @@ export default [
       document.querySelector('.sheet [data-close]').click(); await sleep(300);
       out.rowSub = [...document.querySelectorAll('.list .row-s')].map((x) => x.textContent).find((x) => /folder/.test(x));
       await E2E.openSong(); await sleep(200);
-      document.querySelector('[data-a="fdef"]').click(); await sleep(400);
+      out.noChips = !document.querySelector('.write-meta [data-a="flow"], .write-meta [data-a="fdef"]');
+      E2E.dock(/Beat/).click(); await sleep(400);
       out.beatPanel = document.querySelector('.dk-p.on')?.textContent.trim();
       out.dock = [...document.querySelectorAll('.dockbar .dk .dk-l')].map((x) => x.textContent);
       out.noRec = !document.querySelector('#drec') && !document.querySelector('[data-v="takes"]');
@@ -1358,9 +1735,10 @@ export default [
       assert.deepEqual(r.create, ['New song', 'Freewrite', 'New project']);
       assert.match(r.rowSub || '', /1 song/);
       assert.equal(r.beatPanel, 'Beat');
+      assert.ok(r.noChips, 'no Flow or beat chip by undo / redo');
       assert.deepEqual(r.dock, ['Play', 'Rhymes', 'Beat', 'Words']);
       assert.ok(r.noRec, 'no Rec button, no Takes panel');
-      assert.deepEqual(r.songMenu, ['Steps', 'Back into this week', 'Song brief', 'Rehearse the song', 'Share & export…', 'Move to…', 'More…', 'Delete song']);
+      assert.deepEqual(r.songMenu, ['Steps', 'Back into this week', 'Song brief', 'Due date', 'Rehearse the song', 'Teleprompter', 'Share & export…', 'Move to…', 'More…', 'Delete song']);
       assert.deepEqual(r.sections, ['General', 'Writing', 'Sound', 'Your data', 'About']);
     },
   },
@@ -1723,7 +2101,7 @@ export default [
       assert.equal(r.weekDone, 1);
       assert.deepEqual(r.rehearse, { open: true, lines: 4, now: true, lit: true, playing: true });
       assert.ok(r.rehearseClosed, 'Done stops the loop');
-      assert.deepEqual(r.bankSheet, { grid: true, acts: ['Hear it', 'Into a song'], more: ['Tags', 'Edit words', 'Copy words', 'Delete'] });
+      assert.deepEqual(r.bankSheet, { grid: true, acts: ['Hear it', 'Into a song'], more: ['Tags', 'Save as template', 'Edit words', 'Copy words', 'Delete'] });
       assert.match(r.pill[0], /^Late Night Done$/);
       assert.equal(r.done, 1);
       assert.equal(r.ideas, 'None yet');
@@ -1993,7 +2371,7 @@ export default [
       assert.match(r.intoToast, /^2 bars into “Verse 2”, fitted to the beatUndo$/);
       assert.match(r.finHint || '', /Next: Brief · 48 bars · 2:08 at 90 BPM/);
       assert.deepEqual(r.fin, { steps: ['Beat', 'Brief', 'Hook', 'Hook', 'Verse 1', 'Verse 2', 'Rehearse', 'Export'], done: 1 });
-      assert.ok(r.exportStep.includes('Copy lyrics') && r.exportStep.includes('Print or save as PDF'), `Export is the lyrics: ${r.exportStep}`);
+      assert.ok(r.exportStep.includes('Copy lyrics') && r.exportStep.includes('PDF lyric sheet…'), `Export is the lyrics: ${r.exportStep}`);
       assert.ok(!r.recItem);
       assert.match(r.next || '', /^Next: Verse 1 · 14 bars to write/);
       assert.equal(r.filled, 4, 'two lines from Flow, two bars from the bank');
@@ -2167,10 +2545,10 @@ export default [
       out.search = [...document.querySelectorAll('#btl .bt-t')].map((x) => x.textContent);
       q.value = ''; q.dispatchEvent(new Event('input', { bubbles: true })); await sleep(100);
       // a listen: the loudest 8 bars, no click
-      row(/Late Loop/).querySelector('[data-a="btplay"]').click(); await sleep(400);
-      out.playing = row(/Late Loop/).classList.contains('playing');
-      row(/Late Loop/).querySelector('[data-a="btplay"]').click(); await sleep(200);
-      out.stopped = !row(/Late Loop/).classList.contains('playing');
+      row(/Late Loop/).querySelector('[data-a="btplay"]').click();
+      out.playing = !!(await E2E.until(() => row(/Late Loop/).classList.contains('playing'), 8000).catch(() => false));
+      row(/Late Loop/).querySelector('[data-a="btplay"]').click();
+      out.stopped = !!(await E2E.until(() => !row(/Late Loop/).classList.contains('playing'), 5000).catch(() => false));
       // check the tempo by ear: Locked in
       row(/Late Loop/).querySelector('.bt-main').click(); await sleep(300);
       menu(/^Check the tempo/).click(); await until(() => document.querySelector('.beatform'));

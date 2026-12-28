@@ -6,6 +6,7 @@
  */
 (() => {
   'use strict';
+  /** @type {any} */
   const FP = (window.FP = window.FP || {});
 
   /** Where in the bar (0–1) each filled step of a bar falls. */

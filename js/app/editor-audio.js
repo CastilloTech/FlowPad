@@ -855,6 +855,121 @@ function editorAudio(ed) {
     return { close };
   }
 
+  /**
+   * Teleprompter: the whole song big on the screen, played once over the beat from a bar of clicks,
+   * the line you're on held near the top and lit word by word. Tap a line to start there; pause,
+   * text size and a mirror (for prompter glass) at the top. Returns { close }.
+   */
+  function prompter(fromRow = 0) {
+    const seq = barLines(f);
+    if (!seq.length) { toast('No bars to read yet'); return null; }
+    finishMark(f, 'rehearsed');
+    T.drums = T.click = false;
+    audio.stop();
+    updateTransportUI();
+    const size = () => S.settings.promptSize || 34;
+    const el = document.createElement('div');
+    el.className = `rehm prm${S.settings.promptMirror ? ' mir' : ''}`;
+    el.setAttribute('role', 'dialog');
+    el.setAttribute('aria-label', 'Teleprompter');
+    const line = (r) => rows[r].cells.map((c, k) => (c.trim() ? `<span data-k="${k}">${esc(c.trim().replace(/-$/, ''))}</span>${/-$/.test(c.trim()) ? '' : ' '}` : '')).join('');
+    const body = rows.map((R, r) => (R.type === 'label' ? `<h3 class="pm-sec">${esc(R.text)}</h3>` : R.type === 'bar' ? `<p class="rh-l" data-r="${r}" data-i="${seq.indexOf(r)}"><span class="rh-w">${line(r) || '<i>(rest)</i>'}</span></p>` : '')).join('');
+    el.innerHTML = `<div class="fm-top"><span class="rh-t">${esc(f.title)}</span><span class="grow"></span>
+        <button class="fm-goal" id="pmdn" aria-label="Smaller text">A−</button><button class="fm-goal" id="pmup" aria-label="Bigger text">A+</button>
+        <button class="fm-goal" id="pmmir" aria-pressed="${!!S.settings.promptMirror}">Mirror</button>
+        <button class="btn sm" id="pmplay">Pause</button><button class="btn sm primary" id="pmdone">Done</button></div>
+      <div class="rh-page pm-page" id="pmpage" style="--pm-size:${size()}px">${body}</div>
+      <p class="rh-hint" id="pmhint">${f.bpm} BPM · a bar of clicks, then go · tap a line to start there</p>`;
+    document.body.appendChild(el);
+    document.body.classList.add('flowing');
+    const page = el.querySelector('#pmpage'), playBtn = el.querySelector('#pmplay'), hint = el.querySelector('#pmhint');
+    let cur = null, closed = false, state = 'playing', at = Math.max(0, seq.findIndex((r) => r >= fromRow));
+    const hold = (p) => page.scrollTo({ top: p.offsetTop - page.clientHeight * 0.3, behavior: calm() ? 'auto' : 'smooth' });
+    const light = (b, k) => {
+      if (closed || b < 0 || b >= seq.length) return;
+      at = b;
+      const r = seq[b], R = rows[r], p = page.querySelector(`.rh-l[data-r="${r}"]`);
+      if (!R || !p) return;
+      if (p !== cur) {
+        if (cur) { cur.classList.remove('now'); cur.classList.add('done'); cur.querySelectorAll('span[data-k]').forEach((x) => x.classList.remove('sung', 'on')); }
+        cur = p;
+        p.classList.remove('done');
+        p.classList.add('now');
+        hold(p);
+      }
+      const st = Math.floor((k * R.cells.length) / 16);
+      p.querySelectorAll('span[data-k]').forEach((x) => { const kk = +x.dataset.k; x.classList.toggle('sung', kk < st); x.classList.toggle('on', kk === st); });
+    };
+    const setState = (v) => {
+      state = v;
+      playBtn.textContent = v === 'playing' ? 'Pause' : v === 'ended' ? 'Again' : 'Play';
+      el.classList.toggle('paused', v !== 'playing');
+      if (v === 'ended') hint.textContent = 'The end — Again starts from the top';
+      else if (v === 'paused') hint.textContent = 'Paused — Play goes on from this line, or tap one';
+      else hint.textContent = `${f.bpm} BPM · tap a line to start there`;
+    };
+    function start(i) {
+      audio.stop();
+      at = i;
+      page.querySelectorAll('.rh-l.done, .rh-l.now').forEach((x) => x.classList.remove('done', 'now'));
+      cur = null;
+      seq.slice(0, i).forEach((r) => { const p = page.querySelector(`.rh-l[data-r="${r}"]`); if (p) p.classList.add('done'); });
+      const p0 = page.querySelector(`.rh-l[data-r="${seq[i]}"]`);
+      if (p0) hold(p0);
+      const cfg = transportCfg(true, { from: i });
+      setState('playing');
+      audio.play({
+        ...cfg, bars: seq.length, loop: false, countIn: 1,
+        click: !cfg.getBar && !cfg.beat, // no drums and no beat: a click keeps the time
+        words: null,
+        onStep: light,
+        onStop: () => { clearNow(); if (!closed && state === 'playing') { setState('ended'); at = 0; } },
+      });
+    }
+    const pause = () => { if (state !== 'playing') return; setState('paused'); audio.stop(); };
+    const toggle = () => { if (state === 'playing') pause(); else start(state === 'ended' ? 0 : at); };
+    start(at);
+    const wake = navigator.wakeLock ? navigator.wakeLock.request('screen').catch(() => null) : Promise.resolve(null);
+    const onKey = (e) => {
+      if (e.key === ' ' || e.key === 'k') { e.preventDefault(); toggle(); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); close(); }
+    };
+    document.addEventListener('keydown', onKey, true);
+    function close() {
+      if (closed) return;
+      closed = true;
+      audio.stop();
+      wake.then((l) => l && l.release().catch(() => {}));
+      document.removeEventListener('keydown', onKey, true);
+      document.body.classList.remove('flowing');
+      el.remove();
+      clearNow();
+      updateTransportUI();
+    }
+    const resize = (d) => {
+      S.settings.promptSize = Math.max(22, Math.min(64, size() + d));
+      saveSettings();
+      page.style.setProperty('--pm-size', `${size()}px`);
+      if (cur) hold(cur);
+    };
+    el.querySelector('#pmdone').addEventListener('click', close);
+    playBtn.addEventListener('click', toggle);
+    el.querySelector('#pmdn').addEventListener('click', () => resize(-4));
+    el.querySelector('#pmup').addEventListener('click', () => resize(4));
+    el.querySelector('#pmmir').addEventListener('click', (e) => {
+      S.settings.promptMirror = !S.settings.promptMirror;
+      saveSettings();
+      el.classList.toggle('mir', !!S.settings.promptMirror);
+      e.currentTarget.setAttribute('aria-pressed', String(!!S.settings.promptMirror));
+    });
+    page.addEventListener('click', (e) => {
+      const p = e.target.closest('.rh-l');
+      if (p && +p.dataset.i >= 0) start(+p.dataset.i);
+    });
+    onLeave(close);
+    return { close, state: () => state };
+  }
+
   /** Apply T to the audio engine. restart = the bar structure changed. */
   function syncTransport(restart, countIn) {
     if (!T.drums && !T.click) audio.stop();
@@ -894,5 +1009,5 @@ function editorAudio(ed) {
     syncTransport(true);
   };
 
-  return { PBeat, syncTransport, updateTransportUI, loadTrack, hearBar, hitsFor, rehearse };
+  return { PBeat, syncTransport, updateTransportUI, loadTrack, hearBar, hitsFor, rehearse, prompter };
 }

@@ -354,8 +354,12 @@ function harvestSheet(ed, a, z, title) {
       <button class="btn block hv-into" data-a="hvinto" disabled>${icon('flow', 'sm')}Into a song’s section…</button></div>`,
     actions: {
       hvbank: async () => {
-        const pick = chosen();
+        let pick = chosen();
         sh.close();
+        // lines you nearly have already: bank them too, or leave them out
+        const twins = pick.filter((l) => bankTwin(barView(ed.rows[l.r].cells).text));
+        if (twins.length && !(await confirmBox({ title: twins.length === pick.length ? 'Already in your bank' : `${plural(twins.length, 'line')} already banked`, message: `${twins.length === 1 ? 'One of these is' : `${twins.length} of these are`} the same as, or very like, a bar in your bank. Bank ${twins.length === 1 ? 'it' : 'them'} again anyway?`, ok: 'Keep both', cancel: twins.length === pick.length ? 'Don’t bank' : 'Leave those out' }))) pick = pick.filter((l) => !twins.includes(l));
+        if (!pick.length) return;
         // multi-syllable runs come tagged, so the bank sorts itself
         for (const l of pick) { const b = await bankAdd(ed.rows[l.r].cells, ed.f); if (l.multi) { b.tags = ['Multi']; await saveNow('bars', b); } }
         toast(`${plural(pick.length, 'line')} saved to the bar bank`, { label: 'Open', fn: () => go('#/b') });

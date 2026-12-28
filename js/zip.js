@@ -6,6 +6,7 @@
  */
 (() => {
   'use strict';
+  /** @type {any} */
   const FP = (window.FP = window.FP || {});
 
   const TABLE = (() => {

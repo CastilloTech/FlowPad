@@ -1,10 +1,12 @@
 // Runs the end-to-end scenarios in a headless browser: npm run e2e [-- name filter]
 // A scenario that fails gets one more try in a fresh browser; passing then is reported as "on retry",
 // with the first failure shown, so a slow moment on a busy machine does not block a publish but stays
-// visible. E2E_NO_RETRY=1 turns that off. E2E_JOBS=n runs n non-audio scenarios at once (default 4).
+// visible. E2E_NO_RETRY=1 turns that off. E2E_JOBS=n runs n non-audio scenarios at once (default 4:
+// more made every scenario slower and flakier on an 8-core laptop), longest first by the last run's times (tests/e2e/.timings.json, not kept in
+// git). E2E_AUDIO_JOBS=n runs the audio ones n at a time (default 1).
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { launch, findBrowser, sweepProfiles } from './driver.mjs';
@@ -64,6 +66,10 @@ async function runIn(page, sc) {
 const firstLines = (e, n) => String(e.stack || e).split('\n').slice(0, n).map((l) => `    ${l}`).join('\n');
 
 let failed = 0, skipped = 0, passed = 0, retried = 0;
+const failures = [];
+const timingsFile = join(here, '.timings.json');
+let timings = {};
+try { timings = JSON.parse(readFileSync(timingsFile, 'utf8')); } catch { /* first run */ }
 async function runScenario(sc) {
   const t0 = Date.now();
   let first = null;
@@ -73,12 +79,14 @@ async function runScenario(sc) {
       if (r.skipped) { skipped++; console.log(`- skip  ${sc.name} (${r.skipped})`); break; }
       passed++;
       const secs = ((Date.now() - t0) / 1000).toFixed(1);
+      if (!first) timings[sc.name] = +secs;
       if (first) { retried++; console.log(`✓ pass  ${sc.name} (${secs}s) — on retry; the first try failed:\n${firstLines(first, 4)}`); }
       else console.log(`✓ pass  ${sc.name} (${secs}s)`);
       break;
     } catch (e) {
       if (attempt === 1 && !process.env.E2E_NO_RETRY) { first = e; continue; } // a slow moment on a busy machine: once more, fresh
       failed++;
+      failures.push(sc.name);
       console.log(`✗ FAIL  ${sc.name}\n${firstLines(e, 12)}`);
       break; // with retries off, one failure is the answer
     }
@@ -90,11 +98,16 @@ async function runScenario(sc) {
 const started = Date.now();
 const all = scenarios.filter((s) => s.name.includes(filter));
 const jobs = Math.max(1, +process.env.E2E_JOBS || 4);
-const rest = all.filter((s) => !s.audio);
-await Promise.all(Array.from({ length: Math.min(jobs, rest.length) }, async () => { while (rest.length) await runScenario(rest.shift()); }));
-for (const sc of all.filter((s) => s.audio)) await runScenario(sc);
+const audioJobs = Math.max(1, +process.env.E2E_AUDIO_JOBS || 1);
+const longestFirst = (list) => list.sort((a, b) => (timings[b.name] || 30) - (timings[a.name] || 30)); // new ones: early
+/** Run the list, n at a time. */
+const pool = (list, n) => Promise.all(Array.from({ length: Math.min(n, list.length) }, async () => { while (list.length) await runScenario(list.shift()); }));
+await pool(longestFirst(all.filter((s) => !s.audio)), jobs);
+await pool(longestFirst(all.filter((s) => s.audio)), audioJobs);
+try { writeFileSync(timingsFile, JSON.stringify(timings, null, 1)); } catch { /* read-only checkout */ }
 server.kill();
 await sleep(1500); // every browser of this run has closed: what was still locked when each one did can go now
 sweepProfiles(0);
 console.log(`\n${passed} passed${retried ? ` (${retried} on retry)` : ''}, ${failed} failed, ${skipped} skipped — ${Math.round((Date.now() - started) / 1000)}s`);
+if (failures.length) console.log(`Failed:\n${failures.map((n) => `  ${n}`).join('\n')}`);
 process.exit(failed ? 1 : 0);

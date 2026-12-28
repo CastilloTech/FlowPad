@@ -1,6 +1,7 @@
 /* FlowPad — tiny IndexedDB wrapper */
 (() => {
   'use strict';
+  /** @type {any} */
   const FP = (window.FP = window.FP || {});
   const NAME = 'flowpad';
   const VERSION = 4; // 2: beats (imported audio loops) · 3: versions (song snapshots) · 4: bars (the bar bank)

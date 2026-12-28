@@ -114,10 +114,49 @@ function songDone(f) {
 /** When it was finished (its export), for the week's count. */
 const doneAt = (f) => (statusOf(f) === 'done' ? (f.finish && f.finish.exported) || f.updated || 0 : 0);
 
-/** A song's row: how far along, and the next step. */
+/** A song's row: how far along, and the next step (and when it's due, if it has a date). */
 function demoProgress(f) {
   const st = songStages(f), n = st.filter((s) => s.done).length, nx = st.find((s) => !s.done);
-  return nx ? `${n} of ${st.length} steps · next: ${nx.label.toLowerCase()}` : `${st.length} of ${st.length} steps`;
+  const due = dueInfo(f);
+  return `${due ? `${due.text} · ` : ''}${nx ? `${n} of ${st.length} steps · next: ${nx.label.toLowerCase()}` : `${st.length} of ${st.length} steps`}`;
+}
+
+// ---------- a song's due date ----------
+/**
+ * When song f is due, in words, and whether it's behind: late, or more steps left than the days
+ * allow at about two steps a day. null without a date, or once it's done.
+ */
+function dueInfo(f) {
+  if (!f || !f.due || statusOf(f) === 'done') return null;
+  const d = daysBetween(dayKey(), f.due), st = songStages(f), left = st.filter((s) => !s.done).length;
+  const text = d < 0 ? `${plural(-d, 'day')} late` : d === 0 ? 'due today' : d === 1 ? 'due tomorrow'
+    : d < 7 ? `due ${dayOf(f.due).toLocaleDateString(undefined, { weekday: 'short' })}` : `due ${dayOf(f.due).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`;
+  return { days: d, text, late: d < 0, behind: d < 0 || left > (d + 1) * 2, left };
+}
+/** Set or clear song f's due date. */
+function dueSheet(f, after) {
+  const today = dayKey(), sun = addDays(weekStart(today), 6);
+  const picks = [['Today', today], ['Tomorrow', addDays(today, 1)], ...(sun > addDays(today, 1) ? [['This Sunday', sun]] : []), ['In a week', addDays(today, 7)], ['In two weeks', addDays(today, 14)]];
+  const set = (k) => {
+    if (k) f.due = k; else delete f.due;
+    saveSoon('files', f);
+    sh.close();
+    const di = dueInfo(f);
+    toast(k ? `“${f.title}” ${di ? di.text : 'has a date'}` : 'No due date');
+    if (after) after();
+  };
+  const sh = sheet({
+    title: 'Due date',
+    html: `<p class="msg">${f.due ? `Now: ${esc(dayOf(f.due).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' }))}.` : 'When should this song be done?'} Its row and the week card count down to it and point at the step that’s next.</p>
+      <div class="chips due-picks">${picks.map(([l, k]) => `<button class="chip${f.due === k ? ' on' : ''}" data-due="${k}">${esc(l)}</button>`).join('')}</div>
+      <label class="set-row"><div><div class="lbl">Or a day</div></div><input type="date" id="dued" value="${esc(f.due || '')}" min="${today}"></label>
+      <div class="sheet-actions">${f.due ? '<button class="btn" data-a="dueclr">No due date</button>' : ''}<button class="btn primary" data-a="dueok">Set</button></div>`,
+    actions: {
+      dueclr: () => set(null),
+      dueok: () => { const v = $('#dued', sh.el).value; if (v) set(v); else sh.close(); },
+    },
+  });
+  sh.el.addEventListener('click', (e) => { const b = e.target.closest('[data-due]'); if (b) set(b.dataset.due); });
 }
 
 /** Open song f in the editor and do something there: { act: rehearse | beat | fill | flow | jump, at }. */

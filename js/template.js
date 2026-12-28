@@ -10,6 +10,7 @@
  */
 (() => {
   'use strict';
+  /** @type {any} */
   const FP = (window.FP = window.FP || {});
   const REST = '·';
   const strong = (c) => c === 'S' || c === 'R';
@@ -162,34 +163,8 @@
     return out;
   }
 
-  /** Other shapes for the next block of bars: the same rhyme spot, a different ride. */
-  function variations(shape) {
-    const n = shape.length, q = n / 4, out = [], seen = new Set([shape]);
-    const add = (name, note, s) => { if (s && !seen.has(s) && s.includes('R')) { seen.add(s); out.push({ name, note, shape: s }); } };
-    // a stress on a beat start pushed one step late
-    for (let b = 0; b < 3; b++) {
-      const k = b * q;
-      if (shape[k] === 'S' && shape[k + 1] !== 'R') { const a = shape.split(''); a[k] = shape[k + 1] === REST ? REST : 'w'; a[k + 1] = 'S'; add(`Late on beat ${b + 1}`, 'One stress pushed a step behind the beat', a.join('')); break; }
-    }
-    // busier: the rests before the rhyme filled with weak syllables
-    const r = shape.indexOf('R');
-    add('Busier', 'The rests before the rhyme filled in', shape.split('').map((c, k) => (c === REST && k < r ? 'w' : c)).join(''));
-    // sparser: weak syllables right before a rest dropped, for a breath
-    add('More air', 'A weak syllable before each rest left out', shape.split('').map((c, k) => (c === 'w' && shape[k + 1] === REST ? REST : c)).join(''));
-    return out;
-  }
-
-  /** Templates to start from. */
-  const STARTERS = [
-    { id: 't-land', name: 'Pickup and land', note: 'For-GET-ting · SLEEP, I STAY · UP till it’s · DAWN', shape: 'wSw·SwS·Sww·R···' },
-    { id: 't-beat', name: 'On the beat', note: 'Four heavy words, square on the beat', shape: 'S···S···S···R···' },
-    { id: 't-talk', name: 'Talking', note: 'Weak, strong, all the way to the rhyme', shape: 'wSwSwSwSwSwSwR··' },
-    { id: 't-sync', name: 'Syncopated', note: 'Stresses pushed off the beat', shape: 'S·wSw·S·S·wSw·R·' },
-    { id: 't-lazy', name: 'Laid back', note: 'Late on every beat, relaxed', shape: '··Sw··Sw··Sw··R·' },
-    { id: 't-trip', name: 'Triplet roll', note: 'Strong, weak, weak — rolling threes', shape: 'SwwSwwSwwR··' },
-  ];
   /** Little words for weak slots. */
   const SMALL = ['the', 'I', 'to', 'it’s', 'a', 'in', 'my', 'and', 'on', 'we', 'you', 'at', 'for', 'with'];
 
-  FP.tpl = { REST, norm, pretty, wordsOf, lastWord, rhymeStep, fromBar, fromSteps, beats, check, pieces, phraseShape, fit, place, rhymeWants, wordFits, beatPhrases, variations, STARTERS, SMALL };
+  FP.tpl = { REST, norm, pretty, wordsOf, lastWord, rhymeStep, fromBar, fromSteps, beats, check, pieces, phraseShape, fit, place, rhymeWants, wordFits, beatPhrases, SMALL };
 })();

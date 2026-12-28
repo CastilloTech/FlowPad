@@ -124,6 +124,32 @@ async function bankRemove(id) {
   S.bars = S.bars.filter((b) => b.id !== id);
   await db.del('bars', id);
 }
+/** The banked bar this line repeats, word for word or nearly (see FP.kit.alike), if any. */
+function bankTwin(text) {
+  let best = null, top = 0;
+  for (const b of S.bars) { const s = FP.kit.alike(text, b.text); if (s > top) { top = s; best = b; } }
+  return best && { bar: best, same: top === 1 };
+}
+/**
+ * Before banking a line you nearly have: keep both, or not. Resolves 'both', 'skip', or null if
+ * the sheet was closed (do nothing).
+ */
+function twinAsk(text, twin, { skip = 'Don’t bank it', skipHint = 'The one you have is enough' } = {}) {
+  return new Promise((resolve) => {
+    let done = false;
+    const fin = (v) => { done = true; sh.close(); resolve(v); };
+    const b = twin.bar;
+    const sh = sheet({
+      title: twin.same ? 'Already in your bank' : 'Nearly in your bank',
+      cls: 'twin',
+      html: `<p class="msg">${twin.same ? 'You banked this line' : 'You banked a line very like this one'}${b.fileTitle ? ` from ${esc(b.fileTitle)}` : ''}:</p>
+        <p class="twin-l">“${esc(b.text)}”</p>${twin.same ? '' : `<p class="twin-l new">“${esc(text)}”</p>`}
+        <div class="twin-a"><button class="menu-i" data-a="twboth">${icon('copy')}<span>Keep both</span><small>Bank this one too</small></button><button class="menu-i" data-a="twskip">${icon('x')}<span>${esc(skip)}</span><small>${esc(skipHint)}</small></button></div>`,
+      actions: { twboth: () => fin('both'), twskip: () => fin('skip') },
+    });
+    sh.onclose = () => { if (!done) resolve(null); };
+  });
+}
 /** A bar from the bank as a row of a song (already counted: it was written once). */
 const bankRow = (b) => ({ type: 'bar', cells: [...b.cells], pat: null, c: 1 });
 
@@ -271,6 +297,7 @@ function bankGridSheet(b) {
       <div class="sheet-actions"><button class="btn" data-a="bkgplay">${icon('play', 'sm')}Hear it</button><button class="btn primary" data-a="bkginto">${icon('plus', 'sm')}Into a song</button></div>
       <div class="bkg-more">
         <button class="menu-i" data-a="bkgtag">${icon('sparkle')}<span>Tags</span><small>${esc((b.tags || []).join(', ') || 'Punchline, hook, metaphor…')}</small></button>
+        <button class="menu-i" data-a="bkgtpl">${icon('tpl')}<span>Save as template</span><small>Its stresses, rests and rhyme, to write new bars into</small></button>
         <button class="menu-i" data-a="bkgedit">${icon('edit')}<span>Edit words</span><small>Spread evenly over the bar again</small></button>
         <button class="menu-i" data-a="bkgcopy">${icon('copy')}<span>Copy words</span></button>
         <button class="menu-i danger" data-a="bkgdel">${icon('trash')}<span>Delete</span></button>
@@ -284,6 +311,16 @@ function bankGridSheet(b) {
       },
       bkginto: () => { sh.close(); intoSection([b.text], { title: 'Into a song', ids: [b.id] }); },
       bkgtag: () => { sh.close(); tagSheet(b); },
+      bkgtpl: async () => {
+        const v = barView(b.cells), shape = v.text ? FP.tpl.fromBar(b.cells, v.cls) : null;
+        if (!shape) { toast('This bar has no words to take a shape from'); return; }
+        const name = await ask({ title: 'Name this template', value: b.text.split(/\s+/).slice(0, 4).join(' '), ok: 'Save' });
+        if (!name) return;
+        S.templates.splice(S.templates.filter((x) => x.pin).length, 0, { id: FP.uid(), name, shape, note: b.text, user: true });
+        await db.put('kv', { id: 'templates', list: S.templates });
+        if (S.settings.sounds) audio.ui('save');
+        toast('Saved as a template — under Use on any bar’s template button');
+      },
       bkgcopy: async () => { try { await navigator.clipboard.writeText(b.text); toast('Copied'); } catch (e) { toast('Clipboard unavailable'); } },
       bkgedit: async () => {
         sh.close();
@@ -323,8 +360,10 @@ function bankGridSheet(b) {
 async function bankNew() {
   const v = ((await ask({ title: 'New bar', placeholder: 'A line worth keeping', ok: 'Bank it' })) || '').trim();
   if (!v) return;
+  const tw = bankTwin(v);
+  if (tw && (await twinAsk(v, tw)) !== 'both') return;
   await bankAdd(SH.spreadCells(v, 'even'), null);
-  sound('save');
+  if (S.settings.sounds) audio.ui('save');
   rerender();
   toast('Banked');
 }
@@ -752,12 +791,14 @@ function writingRows() {
     <li class="row" data-a="fwopen"><span class="row-ic accent">${icon('pen')}</span><div class="row-main"><div class="row-t">${esc(p ? p.name : 'Freewrites')}</div><div class="row-s">${fws.length ? `${plural(fws.length, 'freewrite')} · last ${ago(lastFw)}` : 'Write without stopping over a beat'}</div></div></li>
     <li class="row" data-go="#/beats"><span class="row-ic">${icon('drum')}</span><div class="row-main"><div class="row-t">Beats</div><div class="row-s">${S.beatN ? `${plural(S.beatN, 'beat')} · tempo, key, drums and sections read` : 'Your beat library — tempo, key and drums read for you'}</div></div></li>
     <li class="row" data-go="#/b"><span class="row-ic">${icon('bank')}</span><div class="row-main"><div class="row-t">Bar bank</div><div class="row-s">${S.bars.length ? `${plural(S.bars.length, 'bar')} saved` : 'Bars you move out of songs, kept for later'}</div></div></li>
+    <li class="row" data-go="#/stats"><span class="row-ic">${icon('sparkle')}</span><div class="row-main"><div class="row-t">Stats</div><div class="row-s">Bars a week, songs finished, your pace and streaks</div></div></li>
   </ul>`;
 }
 GA.fwopen = async () => go(`#/p/${(await ensureFwProject()).id}`);
 
 // =====================================================================
-// SEARCH — songs, freewrites and the bar bank: by words, or by the sound a line ends on.
+// SEARCH — everything: songs, freewrites, the bar bank, templates, beats, projects and folders, by
+// words; or lines (songs, freewrites, the bank) by the sound they end on.
 // =====================================================================
 /** Open a song at a line: the editor scrolls to it and flashes it. */
 GA.hit = (el) => {
@@ -775,11 +816,41 @@ function searchWords(q) {
   const s = q.toLowerCase();
   const hits = S.files.filter((f) => `${f.title}\n${f.text}`.toLowerCase().includes(s)).sort(byUpd);
   const songs = hits.filter((f) => !isFreewrite(f)), fws = hits.filter(isFreewrite);
-  const bars = bankSorted().filter((b) => b.text.toLowerCase().includes(s));
+  const bars = bankSorted().filter((b) => `${b.text}\n${(b.tags || []).join(' ')}`.toLowerCase().includes(s));
+  const tpls = S.templates.filter((t) => `${t.name}\n${t.note || ''}`.toLowerCase().includes(s));
+  const beats = (beatsCache || []).filter((b) => `${b.name}\n${beatSub(b)}\n${(b.tags || []).join(' ')}`.toLowerCase().includes(s));
+  const places = [...S.projects.filter((p) => p.name.toLowerCase().includes(s)).map((p) => ['p', p]), ...S.folders.filter((fo) => fo.name.toLowerCase().includes(s)).map((fo) => ['f', fo])];
   const sec = (title, list, row) => (list.length ? `<div class="sec-h">${title} <span class="count">${list.length}</span></div><ul class="list">${list.slice(0, 40).map(row).join('')}</ul>` : '');
-  return (sec('Songs', songs, (f) => hitRow(f, s)) + sec('Freewrites', fws, (f) => hitRow(f, s)) + sec('Bar bank', bars, (b) => bankItem(b, s)))
+  return (sec('Songs', songs, (f) => hitRow(f, s)) + sec('Freewrites', fws, (f) => hitRow(f, s)) + sec('Bar bank', bars, (b) => bankItem(b, s))
+    + sec('Templates', tpls, (t) => `<li class="row" data-a="tplhit" data-id="${esc(t.id)}"><span class="row-ic">${icon('tpl')}</span><div class="row-main"><div class="row-t">${hl(t.name, s)}</div><div class="row-s">${esc(tplUseNote(t))}</div></div></li>`)
+    + sec('Beats', beats, (b) => `<li class="row" data-a="beathit" data-id="${esc(b.id)}"><span class="row-ic">${icon('drum')}</span><div class="row-main"><div class="row-t">${hl(b.name, s)}</div><div class="row-s">${esc(beatSub(b))}</div></div></li>`)
+    + sec('Projects and folders', places, ([k, x]) => (k === 'p' ? projRow(x) : folderRow(x))))
     || empty('search', 'No matches', 'Try another word, or search by rhyme.');
 }
+/** Where a template is used: "On 12 bars in 3 songs". */
+function tplUsage(t) {
+  const shapes = new Set(t.shapes || [t.shape]), songs = [];
+  let bars = 0;
+  for (const f of S.files) {
+    const n = (f.sheet || []).filter((r) => r.type === 'bar' && r.shape && shapes.has(r.shape)).length;
+    if (n) { bars += n; songs.push(f); }
+  }
+  return { bars, songs };
+}
+const tplUseNote = (t) => { const u = tplUsage(t); return u.bars ? `Template · on ${plural(u.bars, 'bar')} in ${plural(u.songs.length, 'song')}` : `Template · ${(t.shapes || [t.shape]).length > 1 ? `${(t.shapes || []).length} bars · ` : ''}not on any bars yet`; };
+/** A template from search: its shape, and the songs it's on. */
+GA.tplhit = (el) => {
+  const t = S.templates.find((x) => x.id === el.dataset.id);
+  if (!t) return;
+  const u = tplUsage(t);
+  sheet({
+    title: t.name,
+    html: `${(t.shapes || [t.shape]).map((x) => `<p class="tpl-shape">${esc(FP.tpl.pretty(x))}</p>`).join('')}${t.note ? `<p class="msg">${esc(t.note)}</p>` : ''}
+      <p class="src">Use it from any bar’s template button.</p>
+      ${u.songs.length ? `<div class="sec-h">On ${plural(u.bars, 'bar')} in</div><ul class="list">${u.songs.map((f) => fileRow(f)).join('')}</ul>` : ''}`,
+  });
+};
+GA.beathit = async (el) => { await loadBeats(); const b = beatsCache.find((x) => x.id === el.dataset.id); if (b) beatMenu(b, () => {}); };
 
 /** Every line (in songs, freewrites and the bank) that ends on a rhyme for q's last word: perfect first, then slant. */
 function searchRhymes(q) {
@@ -827,6 +898,7 @@ function wireSearch(q, modeEl, res, onActive) {
   let mode = 'words', t = 0;
   const run = () => {
     const s = q.value.trim();
+    if (s && !beatsCache) loadBeats().then(() => { if (q.isConnected && q.value.trim()) run(); }).catch(() => {}); // beats join in once read
     onActive(!!s);
     modeEl.hidden = !s;
     res.innerHTML = !s ? '' : mode === 'rhyme' ? searchRhymes(s) : searchWords(s);

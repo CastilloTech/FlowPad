@@ -1,6 +1,7 @@
 /* FlowPad — Web Audio drum synth + look-ahead transport (beats, flow playback, metronome). */
 (() => {
   'use strict';
+  /** @type {any} */
   const FP = (window.FP = window.FP || {});
   let ctx = null, out = null, noise = null;
 

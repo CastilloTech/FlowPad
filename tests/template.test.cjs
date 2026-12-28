@@ -87,10 +87,3 @@ test('phrases from a bar’s beats, with their shapes; beats cut through a word 
   const cut = bar('. . . for- get- ting . . . . . . . . . .');
   assert.deepEqual(T.beatPhrases(cut, cls(cut)), []);
 });
-
-test('variations keep the rhyme where it is', () => {
-  const v = T.variations('wSw·SwS·Sww·R···');
-  assert.ok(v.length >= 2);
-  v.forEach((x) => { assert.equal(x.shape.indexOf('R'), 12); assert.equal(x.shape.length, 16); });
-  assert.ok(v.some((x) => x.name === 'Busier' && x.shape === 'wSwwSwSwSwwwR···'));
-});

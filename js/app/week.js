@@ -86,7 +86,7 @@ function weekSlot(f) {
   }
   const st = songStages(f), n = st.filter((s) => s.done).length, nx = st.find((s) => !s.done);
   return `<div class="wks" data-id="${f.id}">
-    <div class="wks-h" data-go="#/e/${f.id}"><b>${esc(f.title)}</b><span>${n} / ${st.length}</span></div>
+    <div class="wks-h" data-go="#/e/${f.id}"><b>${esc(f.title)}</b>${(() => { const d = dueInfo(f); return d ? `<span class="due${d.behind ? ' late' : ''}"${d.behind ? ` title="${esc(d.late ? 'Past its due date' : `${plural(d.left, 'step')} left — behind`)}"` : ''}>${esc(d.text)}</span>` : ''; })()}<span>${n} / ${st.length}</span></div>
     <div class="wks-dots" aria-hidden="true">${st.map((s) => `<i class="${s.done ? 'on' : s === nx ? 'nx' : ''}" title="${esc(s.label)}"></i>`).join('')}</div>
     <div class="wks-row"><span class="grow">Next: <b>${esc(nx.label)}</b> · ${esc(nx.hint)}</span>${nx.write && nx.at != null && S.bars.length ? `<button class="btn sm" data-a="cfill" data-id="${f.id}" data-at="${nx.at}">Fill…</button>` : ''}<button class="btn sm primary" data-a="snext" data-id="${f.id}">${esc(nx.verb)}</button></div>
   </div>`;

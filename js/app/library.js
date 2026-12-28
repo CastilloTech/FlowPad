@@ -19,8 +19,8 @@ function Home() {
         ? `<div class="notice">${icon('share')}<div class="grow"><b>Add FlowPad to your home screen</b><span>Tap <b class="ios-share">Share ${icon('share', 'sm')}</b> below, then <b>Add to Home Screen</b>. It opens full-screen and keeps your lyrics more safely.</span></div><button class="icon-btn muted" data-a="noinstall" aria-label="Not now">${icon('x')}</button></div>`
         : '';
   view.innerHTML = `<div class="page no-tabs">
-    ${notice}
-    <label class="search">${icon('search')}<input id="q" type="search" placeholder="Search songs, freewrites, bars" autocomplete="off" aria-label="Search songs, freewrites and the bar bank"></label>
+    ${notice}${notice ? '' : tourCard()}
+    <label class="search">${icon('search')}<input id="q" type="search" placeholder="Search everything" autocomplete="off" aria-label="Search songs, freewrites, the bar bank, templates, beats, projects and folders"></label>
     <div class="qmode" id="qmode" hidden><button class="chip sm on" data-m="words" aria-pressed="true">Words</button><button class="chip sm" data-m="rhyme" aria-pressed="false">${icon('rhyme', 'sm')}Rhymes with</button></div>
     <div id="results"></div>
     <div id="home-main">
@@ -52,7 +52,7 @@ function Home() {
   showSongs();
 
   // projects: folded away at the bottom, open if you left them open
-  if ($('#projt')) $('#projt').addEventListener('click', () => { S.settings.projOpen = !S.settings.projOpen; saveSettings(); rerender(true); });
+  if ($('#projt')) $('#projt').addEventListener('click', () => { S.settings.projOpen = !S.settings.projOpen; saveSettings(); rerender(); });
   VA.qsong = () => demoSetup();
   VA.qproj = newProject;
   VA.backup = () => backupSheet(rerender);
@@ -135,6 +135,8 @@ function openSettings() {
       <div class="set-row"><div><div class="lbl">Typing</div><div class="sub">On the step, or in a bar above the keyboard</div></div><div class="seg" id="tbar">${[['auto', 'Auto'], ['step', 'Step'], ['bar', 'Bar']].map(([k, l]) => `<button data-v="${k}" class="${(S.settings.typeBar == null ? 'auto' : S.settings.typeBar ? 'bar' : 'step') === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
       <div class="set-row"><div><div class="lbl">Step size</div><div class="sub">Or pinch the grid</div></div><div class="seg" id="zm">${[[0.85, 'S'], [1, 'M'], [1.3, 'L']].map(([z, l]) => `<button data-z="${z}" class="${Math.abs((S.settings.zoom || 1) - z) < 0.01 ? 'on' : ''}" aria-label="Step size ${l}">${l}</button>`).join('')}</div></div>
       <button class="menu-i" id="reps">${icon('sparkle')}<span>Rule of 100</span><small id="repsv">${!S.settings.repsOnHome ? 'Off the home screen' : `${S.settings.repTarget || 100} bars a day`}</small></button>
+      ${matchMedia('(any-hover: hover)').matches ? `<button class="menu-i" id="keys">${icon('edit')}<span>Keyboard shortcuts</span><small>Or press ? in a song</small></button>` : ''}
+      <button class="menu-i" id="retour">${icon('flow')}<span>Take the tour</span><small>Four steps in a practice song</small></button>
       <button class="menu-i" id="retips">${icon('sparkle')}<span>Show tips again</span><small>Each shows once, when it’s useful</small></button>
       <div class="set-sec">Sound</div>
       <button class="menu-i" id="bana">${icon('drum')}<span>Beat analysis</span><small>How often it’s right · high-accuracy drums</small></button>
@@ -144,6 +146,7 @@ function openSettings() {
       <button class="menu-i" id="exp">${icon('download')}<span>Back up everything</span><small>${S.settings.lastBackup ? `Last: ${ago(S.settings.lastBackup)}` : 'Never backed up'}</small></button>
       <button class="menu-i" id="imp">${icon('upload')}<span>Restore a backup</span></button>
       <input type="file" id="impf" accept="application/json,.json,application/zip,.zip" hidden>
+      <button class="menu-i" id="prot">${icon('shield')}<span>Storage protection</span><small id="protv">${storageNote()}</small></button>
       <p class="src">Your songs, bar bank and beats live on this device${persisted ? ' and are protected from automatic clearing' : ' — the browser can clear them if space runs low, so back up now and then'}. <b>Everything</b> is a .zip with your beats too; <b>Lyrics only</b> is a small file of your songs, folders, bar bank and drum patterns.</p>
       <div class="set-sec">About</div>
       <a class="menu-i" href="privacy.html" target="_blank" rel="noopener">${icon('file')}<span>Privacy</span><small>What stays on your device</small></a>
@@ -196,6 +199,17 @@ function openSettings() {
   });
   seg('#tbar', (b) => { S.settings.typeBar = { auto: undefined, step: false, bar: true }[b.dataset.v]; if (S.cur) toast('Takes effect when you next open a song'); });
   seg('#zm', (b) => { S.settings.zoom = +b.dataset.z; const g = $('#gsheet'); if (g) g.style.setProperty('--cz', S.settings.zoom); });
+  if ($('#keys', el)) $('#keys', el).addEventListener('click', () => shortcutsSheet());
+  $('#prot', el).addEventListener('click', async () => {
+    const was = persisted;
+    await protectStorage();
+    $('#protv', el).textContent = storageNote();
+    if (persisted) toast(was ? 'Already protected — the browser won’t clear your lyrics by itself' : 'Protected — the browser won’t clear your lyrics by itself');
+    else if (persisted === false) toast('The browser said no for now. Installing FlowPad to your home screen usually turns it on — keep backing up meanwhile.');
+    else toast('This browser can’t protect its storage — back up now and then');
+  });
+  storageUse().then((u) => { if (u && $('#protv', el)) $('#protv', el).textContent = `${storageNote()} · ${u}`; });
+  $('#retour', el).addEventListener('click', () => { closeAllSheets(); startTour(); });
   $('#retips', el).addEventListener('click', () => { S.settings.coached = {}; saveSettings(); toast('Tips will show again as you write'); });
   const hap = $('#hap', el);
   if (hap) hap.addEventListener('change', (e) => { S.settings.haptics = e.target.checked; saveSettings(); buzz(10); });
