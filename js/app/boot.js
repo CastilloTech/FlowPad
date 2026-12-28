@@ -1,21 +1,16 @@
-/* LosSoulx FlowPad — start-up: load the library, seed a first song, then route. */
+/* LosSoulx FlowPad — start-up: load the library (a first project on a first visit), then route. */
 'use strict';
 
 // =====================================================================
 // BOOT
 // =====================================================================
+/** A first visit: an empty project to start in, with a folder for verses and one for hooks. */
 async function seedWelcome() {
   const now = Date.now();
   const p = { id: FP.uid(), name: 'My First Project', created: now, updated: now };
   const verses = { id: FP.uid(), projectId: p.id, name: 'Verses', created: now, updated: now };
   const hooks = { id: FP.uid(), projectId: p.id, name: 'Hooks', created: now, updated: now };
-  const f = normFile({
-    id: FP.uid(), projectId: p.id, folderId: verses.id, title: 'Late Night', created: now, updated: now, bpm: 90,
-    text: '[Verse 1]\nLate night, pen tight, city lights glow\nEvery single syllable is counted in the flow\nKick on the one and the snare on the two\nEvery word I write is a window into you\n\n[Hook]\nSay it how I feel it, let the rhythm take control\nPressure make a diamond, every bar a piece of soul',
-    beat: { def: 'p-boombap', bars: { 7: 'p-lofi', 8: 'p-lofi' } },
-    bank: ['midnight', 'city lights', 'pressure', 'diamond'],
-  });
-  for (const [s, o] of [['projects', p], ['folders', verses], ['folders', hooks], ['files', f]]) await db.put(s, o);
+  for (const [s, o] of [['projects', p], ['folders', verses], ['folders', hooks]]) await db.put(s, o);
 }
 
 async function load() {

@@ -758,7 +758,7 @@ export default [
   },
 
   {
-    name: 'rhymes: drag one from the strip onto a step, shifting or replacing; hold one in the panel to pin it',
+    name: 'rhymes: drag one from the strip onto a step, shifting or replacing; hold one in the panel and let go: nothing saved',
     async run() {
       const { sleep, bars, steps, cell, type, drag } = E2E;
       await E2E.openSong(); await sleep(100);
@@ -785,7 +785,7 @@ export default [
       await sleep(500);
       await drag(chip('lake'), document.querySelector('#stat'));
       out.cancel = steps(B());
-      // the Rhymes panel: hold a word until it lifts, let go there — pinned to the bank
+      // the Rhymes panel: hold a word until it lifts, let go there — nothing changes
       document.querySelector('[data-a="rhymes-open"]')?.click(); await sleep(300);
       if (!document.querySelector('#rres')) { E2E.dock(/Rhymes/).click(); await sleep(300); }
       const rq = document.querySelector('#rq'); rq.value = 'take'; rq.dispatchEvent(new Event('input', { bubbles: true })); await sleep(400);
@@ -795,7 +795,7 @@ export default [
       E2E.pointer('pointerdown', c, p, 'touch'); await sleep(400);
       out.lifted = !!document.querySelector('.drag-ghost');
       E2E.pointer('pointerup', c, p, 'touch'); c.click(); await sleep(300);
-      out.pinned = !!document.querySelector(`#rres [data-w="${out.word}"].pinned`);
+      out.pinned = !!document.querySelector('#rres .pinned');
       out.notInserted = steps(B()) === out.cancel;
       return out;
     },
@@ -808,7 +808,7 @@ export default [
       assert.equal(r.toast, 'Swapped “make” for “shake”Undo');
       assert.equal(r.cancel, r.replace);
       assert.ok(r.lifted, `${r.word} lifts when held`);
-      assert.ok(r.pinned && r.notInserted, 'held and let go: pinned, not dropped in');
+      assert.ok(!r.pinned && r.notInserted, 'held and let go: not dropped in, nothing saved');
     },
   },
 
@@ -837,7 +837,7 @@ export default [
       await swipe(document.querySelector('.sheet-h'), 0, 220);
       out.sheetClosed = !document.querySelector('.sheet-wrap.open');
       // a panel swiped down by its header closes
-      E2E.dock(/Words/).click(); await sleep(350);
+      E2E.dock(/Bar bank/).click(); await sleep(350);
       await swipe(document.querySelector('#panel .ph'), 0, 200);
       await sleep(250);
       out.panelClosed = document.querySelector('#panel').hidden;
@@ -1060,8 +1060,8 @@ export default [
       await click('#tkeep [data-n="2"]');
       out.keepNote = top().querySelector('.tpl-own .sub')?.textContent;
       await click('#tkeep [data-n="1"]');
-      await click('[data-a="tsave"]');
-      top().querySelector('form').requestSubmit(); await sleep(400);
+      await click('[data-a="tsave"]'); await sleep(100);
+      out.lyrics1 = barView(METHOD).text;
       out.savedToast = document.querySelector('#toast').textContent;
       // then Use: yours first, then the starters; over 4 bars
       bars()[0].querySelector('[data-a="bar-tpl"]').click(); await sleep(400);
@@ -1150,8 +1150,8 @@ export default [
       bars()[0].querySelector('[data-a="bar-tpl"]').click(); await sleep(400);
       await click('#tkeep [data-n="2"]');
       out.keep2 = top().querySelectorAll('.tpl-own .tstrip').length;
-      await click('[data-a="tsave"]');
-      top().querySelector('form').requestSubmit(); await sleep(400);
+      await click('[data-a="tsave"]'); await sleep(100);
+      out.name2 = S.templates[0].name;
       const two = S.templates[0].shapes || [];
       out.saved2 = two.length;
       bars()[2].querySelector('[data-a="bar-tpl"]').click(); await sleep(400);
@@ -1173,7 +1173,8 @@ export default [
       assert.equal(r.own, 'w S w · | S w S · | S w w · | R · · ·');
       assert.equal(r.keepNote, 'Only 1 bar here has words or a template.');
       assert.match(r.savedToast, /Saved/);
-      assert.deepEqual(r.starters, ['Template 1'], 'yours only: no starters');
+      assert.deepEqual(r.starters, [r.lyrics1], 'yours only, named by its lyrics: no starters');
+      assert.equal(r.name2, 'I been on the road all night / never stop until the light', 'a 2-bar one: both bars’ lyrics');
       assert.equal(r.span, '4');
       assert.equal(r.toast, 'Template on bars 1–4 · rhyme firstUndo');
       assert.deepEqual(r.shapes, ['wSw·SwS·Sww·R···', 'wSw·SwS·Sww·R···', 'wSw·SwS·Sww·R···', 'wSw·SwS·Sww·R···'], 'held for a 4-bar block (a bar added)');
@@ -1287,11 +1288,10 @@ export default [
       out.typed = { toast: document.querySelector('#toast').textContent, listed: [...document.querySelectorAll('#bl .row')].some((r) => /typed in by hand/.test(r.textContent)) };
       [...document.querySelectorAll('#bl .row')].find((r) => /city lights/.test(r.textContent)).click(); await sleep(350);
       menu(/^Save as template/).click(); await sleep(350);
-      out.askName = top().querySelector('input').value;
-      top().querySelector('form').requestSubmit(); await sleep(400);
+      out.noAsk = !top()?.querySelector('form input');
       for (let i = 0; i < 40 && !/Saved as a template/.test(document.querySelector('#toast').textContent); i++) await sleep(100);
       out.bankToast = document.querySelector('#toast').textContent;
-      const t = S.templates.find((x) => x.note === 'city lights glow all night');
+      const t = S.templates.find((x) => x.name === 'city lights glow all night');
       out.fromBank = t && { name: t.name, at: S.templates.indexOf(t), len: t.shape.length, rhyme: t.shape.includes('R') };
       closeAllSheets(); await sleep(300);
       return out;
@@ -1313,9 +1313,9 @@ export default [
       assert.deepEqual(r.altB, { title: 'Bar 2 · bar bank', items: ['Move to bar bank', 'Copy to bar bank'] });
       assert.deepEqual(r.titles, ['Move or copy to the bar bank (Alt+B)', 'Use or save a template (Alt+T)']);
       assert.deepEqual(r.typed, { toast: 'Banked', listed: true }, 'Type a bar in: banked and listed');
-      assert.equal(r.askName, 'city lights glow all');
+      assert.ok(r.noAsk, 'no name to type: it takes the bar’s lyrics');
       assert.match(r.bankToast, /^Saved as a template/);
-      assert.deepEqual(r.fromBank, { name: 'city lights glow all', at: 1, len: 16, rhyme: true }, 'after the pinned one');
+      assert.deepEqual(r.fromBank, { name: 'city lights glow all night', at: 1, len: 16, rhyme: true }, 'after the pinned one');
     },
   },
 
@@ -1747,7 +1747,7 @@ export default [
       assert.match(r.rowSub || '', /1 song/);
       assert.equal(r.beatPanel, 'Beat');
       assert.ok(r.noChips, 'no Flow or beat chip by undo / redo');
-      assert.deepEqual(r.dock, ['Play', 'Rhymes', 'Beat', 'Words']);
+      assert.deepEqual(r.dock, ['Play', 'Rhymes', 'Beat', 'Bar bank']);
       assert.ok(r.noRec, 'no Rec button, no Takes panel');
       assert.deepEqual(r.songMenu, ['Steps', 'Back into this week', 'Song brief', 'Due date', 'Rehearse the song', 'Teleprompter', 'Share & export…', 'Move to…', 'More…', 'Delete song']);
       assert.deepEqual(r.sections, ['General', 'Writing', 'Sound', 'Your data', 'About']);
@@ -2084,7 +2084,7 @@ export default [
       const write = (v) => { inp().value = v; inp().dispatchEvent(new Event('input', { bubbles: true })); };
       const enter = () => inp().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
       write('walking home in the snow'); enter(); await sleep(100);
-      write('cold wind blow'); await sleep(3300);
+      write('cold wind blow'); await E2E.until(() => document.querySelector('#fmrhy .fm-bk'), 8000);
       out.bankRhyme = document.querySelector('#fmrhy .fm-bk')?.textContent;
       document.querySelector('#fmrhy .fm-bk')?.click(); await sleep(300);
       out.lines = [...document.querySelectorAll('.fm-l .fm-t')].map((x) => x.textContent);
@@ -2671,7 +2671,7 @@ export default [
   },
 
   {
-    name: 'song brief: the invite on a new song, the sheet, its rhymes first in the strip and panel, its words in the Words panel, a prompt when Flow stalls',
+    name: 'song brief: the invite on a new song, the sheet, its rhymes first in the strip and panel, a prompt when Flow stalls',
     async run() {
       const { sleep, menu, dock, type } = E2E;
       syl.online = false;
@@ -2699,10 +2699,6 @@ export default [
       // the Rhymes panel: "On your brief" first
       dock(/Rhymes/).click(); await sleep(800);
       out.panel = { head: document.querySelector('#rres .grp-h')?.textContent, words: [...(document.querySelector('#rres .grp')?.querySelectorAll('.chip') || [])].map((c) => c.textContent) };
-      // the Words panel: the brief's words
-      dock(/Words/).click(); await sleep(500);
-      out.words = [...document.querySelectorAll('#brw .chip')].map((c) => c.textContent);
-      dock(/Words/).click(); await sleep(300);
       // the song menu shows it
       document.querySelector('[data-a="fmenu"]').click(); await sleep(300);
       out.menu = menu(/Song brief/)?.textContent;
@@ -2729,12 +2725,56 @@ export default [
       assert.deepEqual(r.strip, { first: r.strip.pick, br: true, pick: r.strip.pick });
       assert.equal(r.panel.head, 'On your brief');
       assert.ok(r.panel.words.includes(r.strip.pick), JSON.stringify(r.panel));
-      assert.ok(r.words.includes(r.strip.pick) && r.words.includes('hustle'), JSON.stringify(r.words));
       assert.match(r.menu, /Song brief.*money · Hungry/);
       assert.equal(r.about, 'money · Hungry · “paper on my mind”');
       assert.equal(r.before, false);
       assert.equal(r.prompt, 'About: money');
       assert.ok(r.hidden, 'typing hides the prompt');
+    },
+  },
+
+  {
+    name: 'bar bank panel: in the dock instead of words, what fits the bar first, tap one in, search, the strip’s Bars',
+    async run() {
+      const { sleep, bars, barRow, dock, until } = E2E;
+      S.bars.length = 0;
+      await bankAdd(SH.spreadCells('money on my mind all the time', 'even'), null);
+      await bankAdd(SH.spreadCells('city lights glow all night', 'even'), null);
+      await E2E.songWith('Panel', [{ type: 'label', text: 'Verse' }, barRow('I been on the road all day'), barRow('')]);
+      const out = {};
+      bars()[1].querySelectorAll('.cell')[0].click(); await sleep(250);
+      dock(/Bar bank/).click(); await sleep(400);
+      out.head = document.querySelector('#panel .ph-t')?.textContent;
+      out.count = document.querySelector('#bc')?.textContent;
+      out.rows = [...document.querySelectorAll('#bkl .row .row-t')].map((x) => x.textContent);
+      out.src = document.querySelector('#bkl .src')?.textContent;
+      const q = document.querySelector('#bkq'); q.value = 'city'; q.dispatchEvent(new Event('input', { bubbles: true })); await sleep(200);
+      out.search = [...document.querySelectorAll('#bkl .row .row-t')].map((x) => x.textContent);
+      document.querySelector('#bkl .row[data-a="bkins"]').click(); await sleep(400);
+      out.bar2 = barView(S.cur.sheet.filter((x) => x.type === 'bar')[1].cells).text;
+      out.toast = document.querySelector('#toast').textContent;
+      q.value = ''; q.dispatchEvent(new Event('input', { bubbles: true }));
+      dock(/Bar bank/).click(); await sleep(300);
+      // the strip: Rhymes ↔ Bars
+      bars()[0].querySelectorAll('.cell')[0].click(); await sleep(300);
+      if (!/Bars/.test(document.querySelector('[data-a="strip-mode"]').textContent)) document.querySelector('[data-a="strip-mode"]').click();
+      await until(() => document.querySelector('#strip .bkc'), 3000);
+      out.strip = { mode: document.querySelector('[data-a="strip-mode"]').textContent, chips: [...document.querySelectorAll('#strip .bkc')].map((c) => c.textContent) };
+      document.querySelector('[data-a="strip-mode"]').click(); await sleep(200);
+      out.noWords = !document.querySelector('#addw, #assoc, #seed');
+      return out;
+    },
+    check(r, assert) {
+      assert.equal(r.head, 'Bar bank');
+      assert.equal(r.count, '2');
+      assert.deepEqual([...r.rows].sort(), ['city lights glow all night', 'money on my mind all the time']);
+      assert.match(r.src, /^Tap one to put it into bar 2/);
+      assert.deepEqual(r.search, ['city lights glow all night']);
+      assert.equal(r.bar2, 'city lights glow all night');
+      assert.match(r.toast, /^Bar added from the bank/);
+      assert.equal(r.strip.mode, 'Bars');
+      assert.deepEqual([...r.strip.chips].sort(), ['city lights glow all night', 'money on my mind all the time']);
+      assert.ok(r.noWords, 'no saved words, no associations');
     },
   },
 

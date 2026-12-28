@@ -47,10 +47,12 @@ async function runOnce(sc) {
 const STUCK_S = 180;
 /** The scenario itself, in a page that's open. */
 async function runIn(page, sc) {
+  const shown = () => page.eval(async () => { for (let i = 0; i < 80 && !document.querySelector('.row'); i++) await new Promise((r) => setTimeout(r, 100)); });
   await page.goto(url);
   // a fresh profile sets up its storage first; wait for the library to appear
-  await page.eval(async () => { for (let i = 0; i < 80 && !document.querySelector('.row'); i++) await new Promise((r) => setTimeout(r, 100)); });
+  await shown();
   await page.eval(helpers + noAudio);
+  await page.eval('E2E.seedSong()'); // the song the scenarios start from
   const reloaded = sc.after && page.nextLoad(); // armed before the scenario reloads the page
   let r = await page.eval(`(${asFunction(sc.run)})()`);
   if (sc.after && !(r && r.skipped)) {

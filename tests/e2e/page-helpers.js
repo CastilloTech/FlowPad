@@ -9,6 +9,21 @@ window.E2E = {
     for (const end = Date.now() + timeout; Date.now() < end; await E2E.sleep(50)) { const v = fn(); if (v) return v; }
     return null;
   },
+  /** The song every scenario starts with (the app no longer makes one): "Late Night", in My First Project's Verses. */
+  async seedSong() {
+    if ((await FP.db.all('files')).length) return;
+    const p = (await FP.db.all('projects'))[0], verses = (await FP.db.all('folders')).find((x) => x.name === 'Verses');
+    const now = Date.now();
+    const f = normFile({
+      id: FP.uid(), projectId: p.id, folderId: verses.id, title: 'Late Night', created: now, updated: now, bpm: 90,
+      text: '[Verse 1]\nLate night, pen tight, city lights glow\nEvery single syllable is counted in the flow\nKick on the one and the snare on the two\nEvery word I write is a window into you\n\n[Hook]\nSay it how I feel it, let the rhythm take control\nPressure make a diamond, every bar a piece of soul',
+      beat: { def: 'p-boombap', bars: { 7: 'p-lofi', 8: 'p-lofi' } },
+    });
+    await FP.db.put('files', f);
+    S.files.push(f); // in the open page too: no reload, so it stays the first visit
+    rerender();
+    await E2E.until(() => document.querySelector('.row[data-go^="#/e/"]'), 10000);
+  },
   /** Open the first song on the home screen and wait until its sheet is on screen (a busy machine can take a while). */
   async openSong() {
     (await E2E.until(() => document.querySelector('.row[data-go^="#/e/"]'), 10000)).click();

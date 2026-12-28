@@ -9,7 +9,7 @@
 // painted live. The dock underneath holds the beat transport, the recorder,
 // a rhyme/bank strip and slide-up panels — all usable at the same time.
 // =====================================================================
-const PANELS = [['rhymes', 'rhyme', 'Rhymes'], ['beat', 'drum', 'Beat'], ['bank', 'bank', 'Words']];
+const PANELS = [['rhymes', 'rhyme', 'Rhymes'], ['beat', 'drum', 'Beat'], ['bank', 'bank', 'Bar bank']];
 const T = { drums: false, click: false }; // audio layers currently wanted
 const sig = () => { const [n, d] = S.settings.timeSig.split('/').map(Number); return { n, spb: d === 8 ? 2 : 4 }; };
 let E = null; // the open editor session
@@ -42,17 +42,6 @@ function rhymeTarget(text, pos) {
     if (isBar(before[i])) { const w = lastWordOf(before[i]); if (w) return w; }
   }
   return lastWordOf(line.slice(0, col).replace(/[A-Za-z'’]+$/, '')) || '';
-}
-
-const bankHas = (w) => !!S.cur && S.cur.bank.some((x) => x.toLowerCase() === w.toLowerCase());
-function toggleBank(w) {
-  const f = S.cur;
-  if (!f) return false;
-  const i = f.bank.findIndex((x) => x.toLowerCase() === w.toLowerCase());
-  if (i >= 0) f.bank.splice(i, 1); else f.bank.push(w);
-  saveSoon('files', f);
-  toast(i >= 0 ? `Removed “${w}” from your saved words` : `Saved “${w}” — it’s in Words`);
-  return i < 0;
 }
 
 /** Tap / press-and-hold handling for chips carrying data-w. */
@@ -1060,8 +1049,6 @@ function Editor(id) {
     drag.suppress = true; // swallow the click that follows the drop
     setTimeout(() => { drag.suppress = false; }, 400);
     const back = !over || (over === from.el && left);
-    // a rhyme held and let go where it lifted: pinned to the bank, as holding one always did
-    if (drop && from.word && from.pin && !left && !inSheet) { if (ghost) ghost.remove(); from.pin(); return; }
     if (!drop || back) { clearPreview(); if (ghost) flyHome(ghost, from.el); return; } // cancelled
     if (ghost) ghost.remove();
     if (from.word) { dropWord(from.word, rowOf(over), +over.dataset.k, mode); return; }
@@ -1144,8 +1131,7 @@ function Editor(id) {
     const c = e.target.closest('#rres [data-w], [data-a="ins"][data-w]');
     if (!c || e.button > 0 || !E) return;
     dragEnd(false);
-    const pin = c.closest('#rres') ? () => { c.classList.toggle('pinned', toggleBank(c.dataset.w)); updateStrip(true); buzz(12); } : null;
-    drag.from = { r: -1, k: -1, el: c, word: c.dataset.w, pin };
+    drag.from = { r: -1, k: -1, el: c, word: c.dataset.w };
     drag.x = drag.sx = e.clientX;
     drag.y = drag.sy = e.clientY;
     drag.mouse = e.pointerType === 'mouse';
@@ -1809,12 +1795,15 @@ function Editor(id) {
     const mode = forcedMode() || stripMode;
     const w = innerTarget() || target();
     followRhymes(w);
-    const modeBtn = `<button class="strip-mode" data-a="strip-mode" ${forcedMode() ? 'disabled' : ''} aria-label="Switch between rhymes and your saved words">${icon(mode === 'bank' ? 'bank' : 'rhyme')}${mode === 'bank' ? 'Saved' : 'Rhymes'}</button>`;
+    const modeBtn = `<button class="strip-mode" data-a="strip-mode" ${forcedMode() ? 'disabled' : ''} aria-label="Switch between rhymes and your bar bank">${icon(mode === 'bank' ? 'bank' : 'rhyme')}${mode === 'bank' ? 'Bars' : 'Rhymes'}</button>`;
     if (mode === 'bank') {
       stripWord = null;
-      stripEl.innerHTML = modeBtn + (f.bank.length
-        ? f.bank.map((b) => `<button class="chip sm" data-a="ins" data-w="${esc(b)}">${esc(b)}<sup>${syl.count(b)}</sup></button>`).join('')
-        : '<span class="hint-t">Hold a rhyme to save it here</span>');
+      // your banked bars: the ones that fit an empty bar first, then the newest
+      const fits = cur && isBarRow(cur.r) && isEmptyRow(cur.r) ? fillPicks(cur.r).slice(0, 4).map((x) => x.b) : [];
+      const list = [...fits, ...bankSorted().filter((b) => !fits.includes(b))].slice(0, 24);
+      stripEl.innerHTML = modeBtn + (list.length
+        ? list.map((b) => `<button class="chip sm bkc" data-a="bkins" data-id="${b.id}" title="From your bar bank">${icon('bank', 'sm')}${esc(b.text)}</button>`).join('')
+        : '<span class="hint-t">Bars you bank show up here — the bookmark on a bar keeps it</span>');
       return;
     }
     // on an empty bar: the banked bars that fit it come first — rhyming with the bar before, or
@@ -1823,6 +1812,7 @@ function Editor(id) {
     const key = `${w.toLowerCase()}${onEmpty ? `|e${cur.r}` : ''}|${briefLine(f)}|${cur && rows[cur.r] && rows[cur.r].shape ? `${cur.r}:${cur.k}` : ''}`;
     if (!force && key === stripWord) return;
     stripWord = key;
+    if (S.panel === 'bank') renderBank(); // what fits follows the bar you're on
     const banked = onEmpty ? fillPicks(cur.r).filter((x) => (w ? x.m === 2 : x.score >= 4)).slice(0, 3) : [];
     const R0 = cur && isBarRow(cur.r) ? rows[cur.r] : null;
     const weak = R0 && R0.shape && R0.shape[cur.k] === 'w' && !R0.cells[cur.k].trim();
@@ -1908,7 +1898,9 @@ function Editor(id) {
     }
   }
   VA['strip-mode'] = () => { stripMode = S.stripMode = stripMode === 'rhymes' ? 'bank' : 'rhymes'; updateStrip(true); };
-  VA.bkins = (el) => { const b = bankBar(el.dataset.id); if (b && cur) insertFromBank(cur.r, b, { fit: S.settings.bankFit !== false }); };
+  /** The bar a banked one goes into: the one you're on, else the last bar. */
+  const bankAt = () => { if (cur && isBarRow(cur.r)) return cur.r; for (let i = rows.length - 1; i >= 0; i--) if (rows[i].type === 'bar') return i; return -1; };
+  VA.bkins = (el) => { const b = bankBar(el.dataset.id), r = bankAt(); if (b && r >= 0) insertFromBank(r, b, { fit: S.settings.bankFit !== false }); };
   VA['rhymes-open'] = () => { rhy.q = (stripWord || '').replace(/\|e$/, ''); rhy.follow = true; if (S.panel !== 'rhymes') togglePanel('rhymes'); else PRhymes(); };
   VA.ins = (el) => insertWord(el.dataset.w);
   // keep the line focused (keyboard up) when tapping dock buttons
@@ -1975,11 +1967,7 @@ function Editor(id) {
       if (rhy.follow) { const q = followed(); if (q) { rhy.q = q; $('#rq').value = q; } } // Multis: the phrase, not just the word
       runRhymes();
     });
-    bindWordChips($('#rres'), {
-      onTap: (c) => insertWord(c.dataset.w),
-      // a held mouse pins it; a held finger lifts it to drag, and pins it if let go there
-      onHold: (c) => { if (drag.on) return; c.classList.toggle('pinned', toggleBank(c.dataset.w)); updateStrip(true); },
-    });
+    bindWordChips($('#rres'), { onTap: (c) => insertWord(c.dataset.w) }); // a held finger lifts it to drag
     runRhymes();
   }
   function followRhymes(w) {
@@ -2008,9 +1996,9 @@ function Editor(id) {
     r.list.forEach((x) => { (by[x.n] = by[x.n] || []).push(x); });
     const bw = briefSet(f), onBrief = (x) => bw.has(x.word.toLowerCase().replace(/[’']/g, ''));
     const briefHits = bw.size ? r.list.filter(onBrief) : [];
-    res.innerHTML = head + (briefHits.length ? `<div class="grp"><div class="grp-h">On your brief</div><div class="chips">${briefHits.map((x) => `<button class="chip sm br ${bankHas(x.word) ? 'pinned' : ''}" data-w="${esc(x.word)}">${esc(x.word)}${tag(x)}</button>`).join('')}</div></div>` : '')
+    res.innerHTML = head + (briefHits.length ? `<div class="grp"><div class="grp-h">On your brief</div><div class="chips">${briefHits.map((x) => `<button class="chip sm br" data-w="${esc(x.word)}">${esc(x.word)}${tag(x)}</button>`).join('')}</div></div>` : '')
       + Object.keys(by).sort((a, b) => a - b).map((n) =>
-      `<div class="grp"><div class="grp-h">${plural(+n, 'syllable')}</div><div class="chips">${by[n].map((x) => `<button class="chip sm ${bankHas(x.word) ? 'pinned' : ''}${onBrief(x) ? ' br' : ''}" data-w="${esc(x.word)}">${esc(x.word)}${tag(x)}</button>`).join('')}</div></div>`).join('')
+      `<div class="grp"><div class="grp-h">${plural(+n, 'syllable')}</div><div class="chips">${by[n].map((x) => `<button class="chip sm${onBrief(x) ? ' br' : ''}" data-w="${esc(x.word)}">${esc(x.word)}${tag(x)}</button>`).join('')}</div></div>`).join('')
       + `<p class="src">Tap to insert · hold to save it${r.source === 'offline' ? ' · offline suggestions' : ''}</p>`;
   }
 
@@ -2077,65 +2065,32 @@ function Editor(id) {
   }
   VA.brief = () => briefSheet(f, briefChanged);
 
-  // ----- Bank panel -----
+  // ----- Bar bank panel: your banked bars, the ones that fit this bar first; tap one to put it in -----
+  let bankQ = '';
   function PBank() {
-    const saved = S.assoc[f.id] || { seed: '', res: null };
-    const bwords = hasBrief(f) ? [...new Set([...(f.brief.words || []), ...(f.brief.rel || [])])].slice(0, 24) : [];
-    panel.innerHTML = `<div class="ph"><span class="ph-t">Saved words</span><span class="count" id="bc"></span><span class="grow"></span>${closeBtn}</div>
-      <div class="chips" id="bank"></div>
-      ${hasBrief(f) ? `<div class="sec-h">From your brief <button class="link" data-a="brief">${esc(f.brief.topic || 'Edit')}</button></div><div class="chips" id="brw">${bwords.length ? bwords.map((w) => `<button class="chip sm br ${bankHas(w) ? 'pinned' : ''}" data-a="apin" data-w="${esc(w)}">${esc(w)}</button>`).join('') : '<span class="muted sm">Words it brings to mind show here once they’re found.</span>'}</div>` : ''}
-      <form class="form-row" id="addf"><input class="field" id="addw" placeholder="Add a word or phrase" autocomplete="off" autocapitalize="off" enterkeyhint="done" aria-label="Add a word"><button class="btn">Add</button></form>
-      <div class="sec-h">Explore associations</div>
-      <form class="form-row" id="assf"><input class="field" id="seed" placeholder="A theme or word — e.g. money" value="${esc(saved.seed)}" autocomplete="off" autocapitalize="off" enterkeyhint="search" aria-label="Theme"><button class="btn primary">Explore</button></form>
-      <div class="chips scroll">${words.themes.map((t) => `<button class="chip sm ghost" data-a="theme" data-w="${t}">${t}</button>`).join('')}</div>
-      <div id="assoc"></div>`;
-    $('#addf').addEventListener('submit', (e) => {
-      e.preventDefault();
-      const inp = $('#addw');
-      const w = inp.value.trim();
-      if (!w) return;
-      if (!bankHas(w)) { f.bank.push(w); saveSoon('files', f); }
-      inp.value = '';
-      renderBank();
-    });
-    $('#assf').addEventListener('submit', (e) => { e.preventDefault(); $('#seed').blur(); explore($('#seed').value); });
+    panel.innerHTML = `<div class="ph"><span class="ph-t">Bar bank</span><span class="count" id="bc"></span><span class="grow"></span><button class="btn sm ghost" data-a="bkopen">Open</button>${closeBtn}</div>
+      <label class="search sm">${icon('search')}<input id="bkq" type="search" placeholder="Search your bars" value="${esc(bankQ)}" autocomplete="off" aria-label="Search your bars"></label>
+      <div id="bkl"></div>`;
+    $('#bkq').addEventListener('input', (e) => { bankQ = e.target.value; renderBank(); });
     renderBank();
-    renderAssoc(saved.res);
-    if (!saved.seed && hasBrief(f) && f.brief.topic) explore(f.brief.topic); // the theme to start from: the song's topic
   }
   function renderBank() {
-    if (!$('#bank')) return;
-    $('#bc').textContent = f.bank.length || '';
-    $('#bank').innerHTML = f.bank.length
-      ? f.bank.map((w) => `<span class="chip-x"><button class="chip" data-a="ins" data-w="${esc(w)}" aria-label="Insert ${esc(w)}">${esc(w)}<sup>${syl.count(w)}</sup></button><button class="x" data-a="bdel" data-w="${esc(w)}" aria-label="Remove ${esc(w)}">${icon('x')}</button></span>`).join('')
-      : '<p class="muted sm" style="margin:2px 0 4px">Collect words for this song’s theme. Tap one to drop it into your lyrics.</p>';
-    updateStrip(true);
+    const el = $('#bkl');
+    if (!el) return;
+    $('#bc').textContent = S.bars.length || '';
+    if (!S.bars.length) { el.innerHTML = '<p class="muted sm bk-none">Your bar bank is empty. Tap the bookmark on a written bar to keep it here — then tap it here to put it in any song.</p>'; return; }
+    const r = bankAt(), s = bankQ.trim().toLowerCase(), empty = r >= 0 && isEmptyRow(r);
+    const fits = empty && !s ? fillPicks(r).slice(0, 3) : [];
+    const hits = bankSorted().filter((b) => !fits.some((x) => x.b === b) && (!s || b.text.toLowerCase().includes(s)));
+    const row = (b, why = []) => {
+      const used = usedNote(b);
+      return `<li class="row${used ? ' used' : ''}" data-a="bkins" data-id="${b.id}"><span class="row-ic">${icon(used ? 'check' : 'bank')}</span><div class="row-main"><div class="row-t wrap">${hl(b.text, s)}</div><div class="row-s">${why.map((t) => `<span class="tag fit">${esc(t)}</span>`).join('')}${esc([used, plural(syl.count(b.text), 'syl')].filter(Boolean).join(' · '))}</div></div></li>`;
+    };
+    el.innerHTML = (fits.length ? `<div class="sec-h">Fits bar ${ord(r) + 1}</div><ul class="list">${fits.map((x) => row(x.b, x.why)).join('')}</ul><div class="sec-h">All bars</div>` : '')
+      + (hits.length ? `<ul class="list">${hits.map((b) => row(b)).join('')}</ul>` : `<p class="muted sm bk-none">No bars match “${esc(bankQ.trim())}”.</p>`)
+      + `<p class="src">Tap one to put it ${empty ? 'into' : 'below'} bar ${r >= 0 ? ord(r) + 1 : 1}${S.settings.bankFit !== false ? ', fitted to the beat' : ''}</p>`;
   }
-  function renderAssoc(r) {
-    const bx = $('#assoc');
-    if (!bx) return;
-    if (!r) { bx.innerHTML = ''; return; }
-    if (!r.groups.length) { bx.innerHTML = `<div class="loading">${r.source === 'offline' ? 'Offline — try one of the themes above.' : 'No associations found. Try another word.'}</div>`; return; }
-    bx.innerHTML = r.groups.map((g) => `<div class="grp"><div class="grp-h">${esc(g.title)}</div><div class="chips">${g.list.map((x) => `<button class="chip sm ${bankHas(x.word) ? 'pinned' : ''}" data-a="apin" data-w="${esc(x.word)}">${esc(x.word)}<sup>${x.n}</sup></button>`).join('')}</div></div>`).join('')
-      + `<p class="src">Tap to save it${r.source === 'offline' ? ' · offline theme list' : ''}</p>`;
-  }
-  async function explore(seed) {
-    seed = seed.trim();
-    if (!seed || !$('#assoc')) return;
-    $('#seed').value = seed;
-    $('#assoc').innerHTML = '<div class="loading">Exploring…</div>';
-    const r = await words.associate(seed);
-    S.assoc[f.id] = { seed, res: r };
-    if (S.panel === 'bank') renderAssoc(r);
-  }
-  VA.theme = (el) => explore(el.dataset.w);
-  VA.bdel = (el) => {
-    const i = f.bank.findIndex((x) => x === el.dataset.w);
-    if (i >= 0) { f.bank.splice(i, 1); saveSoon('files', f); }
-    renderBank();
-    $$('#assoc [data-w], #brw [data-w]').forEach((c) => c.classList.toggle('pinned', bankHas(c.dataset.w)));
-  };
-  VA.apin = (el) => { el.classList.toggle('pinned', toggleBank(el.dataset.w)); renderBank(); };
+  VA.bkopen = () => go('#/b');
 
 
   E = { f, spb: 4, briefChanged, syncTransport, updateTransportUI, openBeat: () => { if (S.panel !== 'beat') togglePanel('beat'); }, rehearse: () => rehearse(0, rows.length - 1, f.title), prompter: () => prompter(cur ? cur.r : 0) };

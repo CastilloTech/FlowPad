@@ -314,9 +314,7 @@ function bankGridSheet(b) {
       bkgtpl: async () => {
         const v = barView(b.cells), shape = v.text ? FP.tpl.fromBar(b.cells, v.cls) : null;
         if (!shape) { toast('This bar has no words to take a shape from'); return; }
-        const name = await ask({ title: 'Name this template', value: b.text.split(/\s+/).slice(0, 4).join(' '), ok: 'Save' });
-        if (!name) return;
-        S.templates.splice(S.templates.filter((x) => x.pin).length, 0, { id: FP.uid(), name, shape, note: b.text, user: true });
+        S.templates.splice(S.templates.filter((x) => x.pin).length, 0, { id: FP.uid(), name: b.text, shape, user: true }); // named by its lyrics
         await db.put('kv', { id: 'templates', list: S.templates });
         if (S.settings.sounds) audio.ui('save');
         toast('Saved as a template — under Use on any bar’s template button');

@@ -128,8 +128,9 @@ function editorTemplates(ed) {
       if (act && act.dataset.a === 'tsave') {
         const list = saveRows();
         if (!list.length) return;
-        const name = await ask({ title: 'Name this template', value: `Template ${S.templates.length + 1}${list.length > 1 ? ` · ${list.length} bars` : ''}`, ok: 'Save' });
-        if (!name) return;
+        // named by its lyrics (rename it under its ⋯); a bar with only a shape, by number
+        const lyrics = list.map((i) => barView(rows[i].cells).text).filter(Boolean).join(' / ');
+        const name = lyrics || `Template ${S.templates.length + 1}${list.length > 1 ? ` · ${list.length} bars` : ''}`;
         const shapes = list.map(shapeAt);
         S.templates.splice(S.templates.filter((x) => x.pin).length, 0, shapes.length > 1 ? { id: FP.uid(), name, shapes, user: true } : { id: FP.uid(), name, shape: shapes[0], user: true });
         keepTemplates();
